@@ -1,0 +1,13 @@
+date,channel,value
+2026-01-01,paid_search,12000
+2026-01-01,paid_social,8000
+2026-01-01,email,1500
+2026-01-01,display,5000
+2026-02-01,paid_search,11500
+2026-02-01,paid_social,8500
+2026-02-01,email,1500
+2026-02-01,display,4500
+2026-03-01,paid_search,13000
+2026-03-01,paid_social,9000
+2026-03-01,email,1600
+2026-03-01,display,0
