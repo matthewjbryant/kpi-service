@@ -21,7 +21,11 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
+    "click>=8.5.1",
+    "hypothesis>=6.170.26",
     "pre-commit>=4.7.0",
+    "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
     "ruff>=0.17.6",
 ]
 
@@ -37,3 +41,15 @@ select = ["E", "W", "F", "I", "B", "UP", "SIM"]
 
 [tool.ruff.format]
 quote-style = "double"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+
+[tool.coverage.run]
+source = ["kpi_service"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+fail_under = 85

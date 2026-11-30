@@ -33,6 +33,7 @@ def setup_logging(log_file: Path) -> None:
         filename=log_file,
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+        force=True,  # replace any earlier logging setup, so each run logs where it's told
     )
 
 
