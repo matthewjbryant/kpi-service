@@ -9,10 +9,11 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
+from kpi_service.config import LogLevel, Settings
 from kpi_service.exceptions import KpiError
 from kpi_service.loader import load_records
 from kpi_service.metrics import filter_records, monthly_summary
-from kpi_service.models import Channel, MonthSummary
+from kpi_service.models import Channel, MonthSummary, RejectedRow
 
 app = typer.Typer(help="ROI reporting for kpi-service.")
 console = Console()
@@ -26,12 +27,12 @@ def main() -> None:
     # An empty callback makes Typer treat 'report' as a named subcommand.
 
 
-def setup_logging(log_file: Path) -> None:
+def setup_logging(log_file: Path, level: LogLevel = "INFO") -> None:
     """Send log messages to a file, not the screen."""
     log_file.parent.mkdir(parents=True, exist_ok=True)
     logging.basicConfig(
         filename=log_file,
-        level=logging.INFO,
+        level=level,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
         force=True,  # replace any earlier logging setup, so each run logs where it's told
     )
@@ -70,6 +71,23 @@ def build_table(summaries: list[MonthSummary], title: str) -> Table:
     return table
 
 
+def build_rejected_table(rejected: list[RejectedRow]) -> Table:
+    """List every rejected row with its file, line number, and reasons."""
+    table = Table(title=f"Rejected rows ({len(rejected)})", title_style="bold yellow")
+    table.add_column("File")
+    table.add_column("Line", justify="right")
+    table.add_column("Row")
+    table.add_column("Problem")
+    for row in rejected:
+        table.add_row(
+            row.file_name,
+            str(row.line_number),
+            ",".join(row.raw.values()),
+            "\n".join(row.reasons),
+        )
+    return table
+
+
 @app.command()
 def report(
     start: Annotated[
@@ -82,12 +100,20 @@ def report(
         Channel | None, typer.Option(help="Limit to one channel. Leave out for all channels.")
     ] = None,
     data_dir: Annotated[
-        Path, typer.Option(help="Folder containing sales.csv and spend.csv.")
-    ] = Path("data"),
-    log_file: Annotated[Path, typer.Option(help="Where to write the log.")] = Path("logs/kpi.log"),
+        Path | None,
+        typer.Option(help="Folder containing sales.csv and spend.csv. Default: KPI_DATA_DIR."),
+    ] = None,
+    log_file: Annotated[
+        Path | None, typer.Option(help="Where to write the log. Default: KPI_LOG_FILE.")
+    ] = None,
+    strict: Annotated[
+        bool, typer.Option("--strict", help="Fail if any row is rejected, instead of skipping it.")
+    ] = False,
 ) -> None:
     """Print monthly revenue, spend, ROAS, and month-on-month change."""
-    setup_logging(log_file)
+    settings = Settings()
+    data_dir = data_dir or settings.data_dir
+    setup_logging(log_file or settings.log_file, settings.log_level)
     start_date, end_date = start.date(), end.date()
     logger.info("Report requested: %s to %s, channel=%s", start_date, end_date, channel)
 
@@ -103,9 +129,16 @@ def report(
         err_console.print(f"[red]Error:[/red] {exc}")
         raise typer.Exit(code=1) from exc
 
+    rejected = sales.rejected + spend.rejected
+    if rejected:
+        err_console.print(build_rejected_table(rejected))
+        if strict:
+            err_console.print(f"[red]Error:[/red] {len(rejected)} row(s) rejected (--strict).")
+            raise typer.Exit(code=1)
+
     summaries = monthly_summary(
-        filter_records(sales, start_date, end_date, channel),
-        filter_records(spend, start_date, end_date, channel),
+        filter_records(sales.records, start_date, end_date, channel),
+        filter_records(spend.records, start_date, end_date, channel),
     )
     if not summaries:
         err_console.print("No data found for that period and channel.")

@@ -2,44 +2,57 @@
 
 import csv
 import logging
-from datetime import date
 from pathlib import Path
 
+from pydantic import TypeAdapter, ValidationError
+from pydantic_core import ErrorDetails
+
 from kpi_service.exceptions import DataFileError, InvalidDataError
-from kpi_service.models import Channel, Record
+from kpi_service.models import LoadResult, Record, RejectedRow
 
 logger = logging.getLogger(__name__)
 
 REQUIRED_COLUMNS = {"date", "channel", "value"}
 
+# Builds a validator for Record once, then reuses it for every row
+_record_validator = TypeAdapter(Record)
 
-def load_records(path: Path) -> list[Record]:
-    """Read a CSV with date, channel, and value columns into Record objects."""
+
+def load_records(path: Path) -> LoadResult:
+    """Read a CSV into validated Records, collecting bad rows instead of stopping."""
     if not path.is_file():
         raise DataFileError(f"Data file not found: {path}")
 
     records: list[Record] = []
+    rejected: list[RejectedRow] = []
     with path.open(newline="", encoding="utf-8") as f:
         reader = csv.DictReader(f)
         missing = REQUIRED_COLUMNS - set(reader.fieldnames or [])
         if missing:
+            # A missing column means the whole file is wrong, so this still stops
             raise InvalidDataError(f"{path.name} is missing columns: {', '.join(sorted(missing))}")
 
         # Line 1 is the header, so data starts on line 2
         for line_number, row in enumerate(reader, start=2):
-            records.append(_parse_row(row, path.name, line_number))
+            try:
+                records.append(_record_validator.validate_python(row))
+            except ValidationError as exc:
+                rejected.append(
+                    RejectedRow(
+                        file_name=path.name,
+                        line_number=line_number,
+                        raw=row,
+                        reasons=[describe_error(error) for error in exc.errors()],
+                    )
+                )
 
-    logger.info("Loaded %d records from %s", len(records), path)
-    return records
+    logger.info("Loaded %d records from %s (%d rejected)", len(records), path, len(rejected))
+    for bad in rejected:
+        logger.warning("Rejected %s line %d: %s", bad.file_name, bad.line_number, bad.reasons)
+    return LoadResult(records=records, rejected=rejected)
 
 
-def _parse_row(row: dict[str, str], file_name: str, line_number: int) -> Record:
-    """Turn one CSV row into a Record, or raise InvalidDataError saying where it failed."""
-    try:
-        return Record(
-            date=date.fromisoformat(row["date"]),
-            channel=Channel(row["channel"]),
-            value=float(row["value"]),
-        )
-    except ValueError as exc:
-        raise InvalidDataError(f"{file_name}, line {line_number}: {exc}") from exc
+def describe_error(error: ErrorDetails) -> str:
+    """Turn one Pydantic error into a short sentence, such as 'value: Input should be ...'."""
+    field = ".".join(str(part) for part in error["loc"])
+    return f"{field}: {error['msg']}"

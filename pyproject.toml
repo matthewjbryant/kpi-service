@@ -8,11 +8,12 @@ authors = [
 ]
 requires-python = ">=3.12"
 dependencies = [
+    "pydantic>=2.14.4",
+    "pydantic-settings>=2.16.3",
     "typer>=0.29.3",
 ]
 
 [project.scripts]
-kpi-service = "kpi_service:main"
 kpi = "kpi_service.cli:app"
 
 [build-system]
@@ -21,8 +22,8 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
-    "click>=8.5.1",
     "hypothesis>=6.170.26",
+    "mypy>=2.4.1",
     "pre-commit>=4.7.0",
     "pytest>=9.2.0",
     "pytest-cov>=7.1.0",
@@ -53,3 +54,8 @@ branch = true
 [tool.coverage.report]
 show_missing = true
 fail_under = 85
+
+[tool.mypy]
+strict = true
+plugins = ["pydantic.mypy"]
+files = ["src", "tests"]
