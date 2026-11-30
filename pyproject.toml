@@ -15,3 +15,21 @@ kpi-service = "kpi_service:main"
 [build-system]
 requires = ["uv_build>=0.13.10,<0.14.0"]
 build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "ruff>=0.17.6",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src"]
+
+[tool.ruff.lint]
+# E/W = style errors, F = real bugs (unused imports, undefined names),
+# I = import sorting, B = common bug patterns, UP = modern syntax, SIM = simplifications
+select = ["E", "W", "F", "I", "B", "UP", "SIM"]
+
+[tool.ruff.format]
+quote-style = "double"
