@@ -2,8 +2,8 @@
 
 from pathlib import Path
 
-from click.testing import Result
-from typer.testing import CliRunner
+import pytest
+from typer.testing import CliRunner, Result
 
 from kpi_service.cli import app
 
@@ -79,3 +79,39 @@ def test_report_writes_to_log_file(data_dir: Path, tmp_path: Path) -> None:
     run_report(data_dir, tmp_path, "--start", "2026-01-01", "--end", "2026-02-28")
 
     assert "Report requested" in (tmp_path / "kpi.log").read_text(encoding="utf-8")
+
+
+def test_rejected_rows_are_reported_and_skipped(data_dir: Path, tmp_path: Path) -> None:
+    with (data_dir / "sales.csv").open("a", encoding="utf-8") as f:
+        f.write("2026-02-01,email,abc\n")
+
+    result = run_report(data_dir, tmp_path, "--start", "2026-01-01", "--end", "2026-02-28")
+
+    assert result.exit_code == 0  # the report still runs on the good rows
+    assert "Rejected rows (1)" in result.output
+    assert "£1,300" in result.output
+
+
+def test_strict_mode_fails_on_rejected_rows(data_dir: Path, tmp_path: Path) -> None:
+    with (data_dir / "sales.csv").open("a", encoding="utf-8") as f:
+        f.write("2026-02-01,email,abc\n")
+
+    result = run_report(
+        data_dir, tmp_path, "--start", "2026-01-01", "--end", "2026-02-28", "--strict"
+    )
+
+    assert result.exit_code == 1
+    assert "1 row(s) rejected" in result.output
+
+
+def test_data_dir_can_come_from_environment(
+    data_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("KPI_DATA_DIR", str(data_dir))
+    monkeypatch.setenv("KPI_LOG_FILE", str(tmp_path / "env.log"))
+
+    result = runner.invoke(app, ["report", "--start", "2026-01-01", "--end", "2026-02-28"])
+
+    assert result.exit_code == 0
+    assert "£1,300" in result.output
+    assert (tmp_path / "env.log").exists()

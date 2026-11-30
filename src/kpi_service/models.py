@@ -1,8 +1,16 @@
-"""Core data types used across kpi-service."""
+"""Core data types used across kpi-service.
 
-from dataclasses import dataclass
+Record is a Pydantic dataclass: it works like a normal dataclass, but checks and
+converts its inputs, so Record(date="2026-01-01", channel="email", value="100")
+becomes proper date, Channel, and float values, or raises a ValidationError.
+"""
+
 from datetime import date
 from enum import StrEnum
+from typing import Annotated
+
+from pydantic import Field
+from pydantic.dataclasses import dataclass
 
 
 class Channel(StrEnum):
@@ -14,13 +22,34 @@ class Channel(StrEnum):
     DISPLAY = "display"
 
 
+NonNegativeAmount = Annotated[float, Field(ge=0, allow_inf_nan=False)]
+
+
 @dataclass(frozen=True)
 class Record:
     """One row from sales.csv or spend.csv."""
 
     date: date
     channel: Channel
-    value: float
+    value: NonNegativeAmount
+
+
+@dataclass(frozen=True)
+class RejectedRow:
+    """A CSV row that failed validation, and why."""
+
+    file_name: str
+    line_number: int
+    raw: dict[str, str]
+    reasons: list[str]
+
+
+@dataclass(frozen=True)
+class LoadResult:
+    """Everything that came out of one CSV file: good rows and rejected ones."""
+
+    records: list[Record]
+    rejected: list[RejectedRow]
 
 
 @dataclass(frozen=True)
