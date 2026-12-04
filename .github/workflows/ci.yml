@@ -1,0 +1,76 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# The workflow only needs to read the code
+permissions:
+  contents: read
+
+# A new push to the same branch cancels the run that's already going
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: astral-sh/setup-uv@v10.3.2
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --locked
+
+      - name: Ruff lint
+        run: uv run ruff check .
+
+      - name: Ruff format
+        run: uv run ruff format --check .
+
+      - name: mypy
+        run: uv run mypy
+
+      - name: Tests, including Postgres integration tests
+        run: uv run pytest --cov
+
+  docker:
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      KPI_API_KEY: ci-only-not-a-real-secret
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Build the image and start the stack
+        run: docker compose up --detach --build
+
+      - name: Wait for the API to report healthy
+        run: |
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://localhost:8000/health; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker compose logs
+          exit 1
+
+      - name: Check the API key protects /channels
+        run: |
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8000/channels)" = "401"
+          curl --fail --silent -H "X-API-Key: $KPI_API_KEY" http://localhost:8000/channels
+
+      - name: Show image size
+        run: docker image ls kpi-service
+
+      - name: Stop the stack
+        if: always()
+        run: docker compose down --volumes
