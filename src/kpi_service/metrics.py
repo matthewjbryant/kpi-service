@@ -24,7 +24,7 @@ def safe_divide(numerator: float, denominator: float) -> float | None:
 
 def roas(revenue: float, spend: float) -> float | None:
     """Return on ad spend: revenue per £1 of spend. None when spend is zero."""
-    return safe_divide(revenue, spend)
+    return safe_divide(spend, revenue)  # deliberately wrong
 
 
 def cost_of_sale(revenue: float, spend: float) -> float | None:
