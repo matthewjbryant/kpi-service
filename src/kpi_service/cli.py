@@ -1,24 +1,35 @@
-"""Command-line interface: uv run kpi report --start ... --end ..."""
+"""Command-line interface: uv run kpi load, and uv run kpi report --start ... --end ..."""
 
 import logging
-from datetime import datetime
+from datetime import date, datetime
+from enum import StrEnum
 from pathlib import Path
 from typing import Annotated
 
 import typer
 from rich.console import Console
 from rich.table import Table
+from sqlalchemy.exc import OperationalError
 
+from kpi_service import repository, schema
 from kpi_service.config import LogLevel, Settings
+from kpi_service.db import get_engine
 from kpi_service.exceptions import KpiError
 from kpi_service.loader import load_records
-from kpi_service.metrics import filter_records, monthly_summary
-from kpi_service.models import Channel, MonthSummary, RejectedRow
+from kpi_service.metrics import filter_records, monthly_summary, summarise_months
+from kpi_service.models import Channel, LoadResult, MonthSummary, RejectedRow
 
 app = typer.Typer(help="ROI reporting for kpi-service.")
 console = Console()
 err_console = Console(stderr=True)
 logger = logging.getLogger(__name__)
+
+
+class Source(StrEnum):
+    """Where the report reads its data from."""
+
+    CSV = "csv"
+    DB = "db"
 
 
 @app.callback()
@@ -89,38 +100,8 @@ def build_rejected_table(rejected: list[RejectedRow]) -> Table:
 
 
 @app.command()
-def report(
-    start: Annotated[
-        datetime, typer.Option(formats=["%Y-%m-%d"], help="First day to include (YYYY-MM-DD).")
-    ],
-    end: Annotated[
-        datetime, typer.Option(formats=["%Y-%m-%d"], help="Last day to include (YYYY-MM-DD).")
-    ],
-    channel: Annotated[
-        Channel | None, typer.Option(help="Limit to one channel. Leave out for all channels.")
-    ] = None,
-    data_dir: Annotated[
-        Path | None,
-        typer.Option(help="Folder containing sales.csv and spend.csv. Default: KPI_DATA_DIR."),
-    ] = None,
-    log_file: Annotated[
-        Path | None, typer.Option(help="Where to write the log. Default: KPI_LOG_FILE.")
-    ] = None,
-    strict: Annotated[
-        bool, typer.Option("--strict", help="Fail if any row is rejected, instead of skipping it.")
-    ] = False,
-) -> None:
-    """Print monthly revenue, spend, ROAS, and month-on-month change."""
-    settings = Settings()
-    data_dir = data_dir or settings.data_dir
-    setup_logging(log_file or settings.log_file, settings.log_level)
-    start_date, end_date = start.date(), end.date()
-    logger.info("Report requested: %s to %s, channel=%s", start_date, end_date, channel)
-
-    if start_date > end_date:
-        err_console.print("[red]Error:[/red] --start must be on or before --end.")
-        raise typer.Exit(code=1)
-
+def load_csvs(data_dir: Path, strict: bool) -> tuple[LoadResult, LoadResult]:
+    """Read and validate both CSVs, show any rejected rows, and stop if --strict."""
     try:
         sales = load_records(data_dir / "sales.csv")
         spend = load_records(data_dir / "spend.csv")
@@ -135,15 +116,116 @@ def report(
         if strict:
             err_console.print(f"[red]Error:[/red] {len(rejected)} row(s) rejected (--strict).")
             raise typer.Exit(code=1)
+    return sales, spend
 
-    summaries = monthly_summary(
-        filter_records(sales.records, start_date, end_date, channel),
-        filter_records(spend.records, start_date, end_date, channel),
+
+def database_error(exc: OperationalError) -> typer.Exit:
+    """Log a database connection failure and return the Exit to raise."""
+    logger.error("Database error: %s", exc)
+    err_console.print(
+        "[red]Error:[/red] could not connect to the database. "
+        "Is the Postgres container running? Try: docker start kpi-postgres"
     )
+    return typer.Exit(code=1)
+
+
+DataDirOption = Annotated[
+    Path | None,
+    typer.Option(help="Folder containing sales.csv and spend.csv. Default: KPI_DATA_DIR."),
+]
+LogFileOption = Annotated[
+    Path | None, typer.Option(help="Where to write the log. Default: KPI_LOG_FILE.")
+]
+StrictOption = Annotated[
+    bool, typer.Option("--strict", help="Fail if any row is rejected, instead of skipping it.")
+]
+
+
+@app.command()
+def load(
+    data_dir: DataDirOption = None,
+    log_file: LogFileOption = None,
+    strict: StrictOption = False,
+) -> None:
+    """Validate the CSVs and upsert them into Postgres. Safe to run repeatedly."""
+    settings = Settings()
+    setup_logging(log_file or settings.log_file, settings.log_level)
+    sales, spend = load_csvs(data_dir or settings.data_dir, strict)
+
+    try:
+        engine = get_engine(settings.database_url)
+        # engine.begin() is one transaction: everything is saved, or nothing is
+        with engine.begin() as conn:
+            repository.upsert_channels(conn)
+            written_sales = repository.upsert_records(conn, schema.sales, sales.records)
+            written_spend = repository.upsert_records(conn, schema.spend, spend.records)
+            total_sales = repository.count_rows(conn, schema.sales)
+            total_spend = repository.count_rows(conn, schema.spend)
+    except OperationalError as exc:
+        raise database_error(exc) from exc
+
+    console.print(
+        f"Upserted {written_sales} sales rows and {written_spend} spend rows. "
+        f"The database now holds {total_sales} sales rows and {total_spend} spend rows."
+    )
+
+
+def summaries_from_db(
+    database_url: str, start: date, end: date, channel: Channel | None
+) -> list[MonthSummary]:
+    """Monthly totals come from SQL; the ratios are calculated in Python."""
+    try:
+        with get_engine(database_url).connect() as conn:
+            revenue = repository.monthly_totals(conn, schema.sales, start, end, channel)
+            spend = repository.monthly_totals(conn, schema.spend, start, end, channel)
+    except OperationalError as exc:
+        raise database_error(exc) from exc
+    return summarise_months(revenue, spend)
+
+
+@app.command()
+def report(
+    start: Annotated[
+        datetime, typer.Option(formats=["%Y-%m-%d"], help="First day to include (YYYY-MM-DD).")
+    ],
+    end: Annotated[
+        datetime, typer.Option(formats=["%Y-%m-%d"], help="Last day to include (YYYY-MM-DD).")
+    ],
+    channel: Annotated[
+        Channel | None, typer.Option(help="Limit to one channel. Leave out for all channels.")
+    ] = None,
+    source: Annotated[
+        Source, typer.Option(help="Read from the CSV files or from the database.")
+    ] = Source.CSV,
+    data_dir: DataDirOption = None,
+    log_file: LogFileOption = None,
+    strict: StrictOption = False,
+) -> None:
+    """Print monthly revenue, spend, ROAS, and month-on-month change."""
+    settings = Settings()
+    setup_logging(log_file or settings.log_file, settings.log_level)
+    start_date, end_date = start.date(), end.date()
+    logger.info(
+        "Report requested: %s to %s, channel=%s, source=%s", start_date, end_date, channel, source
+    )
+
+    if start_date > end_date:
+        err_console.print("[red]Error:[/red] --start must be on or before --end.")
+        raise typer.Exit(code=1)
+
+    if source == Source.DB:
+        summaries = summaries_from_db(settings.database_url, start_date, end_date, channel)
+    else:
+        sales, spend = load_csvs(data_dir or settings.data_dir, strict)
+        summaries = monthly_summary(
+            filter_records(sales.records, start_date, end_date, channel),
+            filter_records(spend.records, start_date, end_date, channel),
+        )
+
     if not summaries:
         err_console.print("No data found for that period and channel.")
         raise typer.Exit(code=1)
 
-    title = f"ROI report: {channel or 'all channels'}, {start_date} to {end_date}"
+    title = f"ROI report ({source}): {channel or 'all channels'}, {start_date} to {end_date}"
     console.print(build_table(summaries, title))
     logger.info("Report printed with %d months", len(summaries))

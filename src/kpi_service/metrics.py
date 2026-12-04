@@ -46,9 +46,18 @@ def totals_by_month(records: list[Record]) -> dict[date, float]:
 
 
 def monthly_summary(sales: list[Record], spend: list[Record]) -> list[MonthSummary]:
-    """Build one MonthSummary per month, oldest first, with month-on-month revenue change."""
-    revenue_by_month = totals_by_month(sales)
-    spend_by_month = totals_by_month(spend)
+    """Build one MonthSummary per month from raw records, oldest first."""
+    return summarise_months(totals_by_month(sales), totals_by_month(spend))
+
+
+def summarise_months(
+    revenue_by_month: dict[date, float], spend_by_month: dict[date, float]
+) -> list[MonthSummary]:
+    """Turn monthly totals into MonthSummary rows with ROAS, cost of sale, and MoM change.
+
+    The totals can come from Python (totals_by_month) or straight from SQL
+    (repository.monthly_totals): the ratios are calculated the same way either way.
+    """
     months = sorted(revenue_by_month.keys() | spend_by_month.keys())
 
     summaries: list[MonthSummary] = []
