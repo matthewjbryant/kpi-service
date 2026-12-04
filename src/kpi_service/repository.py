@@ -67,3 +67,23 @@ def monthly_totals(
         query = query.where(table.c.channel == channel.value)
 
     return {row.month: float(row.total) for row in conn.execute(query)}
+
+
+def list_channels(conn: Connection) -> list[tuple[str, str]]:
+    """Every channel as (code, name), in code order."""
+    rows = conn.execute(select(channels.c.code, channels.c.name).order_by(channels.c.code))
+    return [(row.code, row.name) for row in rows]
+
+
+def fetch_records(conn: Connection, table: Table, limit: int, offset: int) -> list[Record]:
+    """One page of raw rows, oldest first. A stable order is what makes paging reliable."""
+    query = (
+        select(table.c.date, table.c.channel, table.c.value)
+        .order_by(table.c.date, table.c.channel)
+        .limit(limit)
+        .offset(offset)
+    )
+    return [
+        Record(date=row.date, channel=Channel(row.channel), value=float(row.value))
+        for row in conn.execute(query)
+    ]

@@ -6,12 +6,15 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Annotated
 
+import httpx
 import typer
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 from sqlalchemy.exc import OperationalError
 
 from kpi_service import repository, schema
+from kpi_service.client import fetch_metrics
 from kpi_service.config import LogLevel, Settings
 from kpi_service.db import get_engine
 from kpi_service.exceptions import KpiError
@@ -229,3 +232,51 @@ def report(
     title = f"ROI report ({source}): {channel or 'all channels'}, {start_date} to {end_date}"
     console.print(build_table(summaries, title))
     logger.info("Report printed with %d months", len(summaries))
+
+
+@app.command("api-report")
+def api_report(
+    start: Annotated[
+        datetime, typer.Option(formats=["%Y-%m-%d"], help="First day to include (YYYY-MM-DD).")
+    ],
+    end: Annotated[
+        datetime, typer.Option(formats=["%Y-%m-%d"], help="Last day to include (YYYY-MM-DD).")
+    ],
+    channel: Annotated[
+        Channel | None, typer.Option(help="Limit to one channel. Leave out for all channels.")
+    ] = None,
+    log_file: LogFileOption = None,
+) -> None:
+    """Fetch the report from the running API (KPI_API_URL) instead of the database."""
+    settings = Settings()
+    setup_logging(log_file or settings.log_file, settings.log_level)
+    if settings.api_key is None:
+        err_console.print("[red]Error:[/red] set KPI_API_KEY in .env first.")
+        raise typer.Exit(code=1)
+
+    try:
+        summaries = fetch_metrics(
+            settings.api_url,
+            settings.api_key.get_secret_value(),
+            start.date(),
+            end.date(),
+            channel,
+        )
+    except httpx.HTTPStatusError as exc:
+        err_console.print(
+            f"[red]Error:[/red] the API replied {exc.response.status_code}: "
+            # escape() stops Rich reading [brackets] in the JSON reply as colour codes
+            f"{escape(exc.response.text)}"
+        )
+        raise typer.Exit(code=1) from exc
+    except httpx.TransportError as exc:
+        err_console.print(
+            f"[red]Error:[/red] could not reach the API at {settings.api_url}. Is it running?"
+        )
+        raise typer.Exit(code=1) from exc
+
+    if not summaries:
+        err_console.print("No data found for that period and channel.")
+        raise typer.Exit(code=1)
+    title = f"ROI report (api): {channel or 'all channels'}, {start.date()} to {end.date()}"
+    console.print(build_table(summaries, title))
