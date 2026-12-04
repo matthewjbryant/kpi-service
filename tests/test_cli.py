@@ -127,3 +127,26 @@ def test_unreachable_database_fails_cleanly(
 
     assert result.exit_code == 1
     assert "could not connect to the database" in result.output
+
+
+def test_api_report_needs_an_api_key(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)  # no .env here, so no key
+    monkeypatch.delenv("KPI_API_KEY", raising=False)
+
+    result = runner.invoke(app, ["api-report", "--start", "2026-01-01", "--end", "2026-01-31"])
+
+    assert result.exit_code == 1
+    assert "set KPI_API_KEY" in result.output
+
+
+def test_api_report_unreachable_api_fails_cleanly(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("KPI_API_KEY", "test-key")
+    monkeypatch.setenv("KPI_API_URL", "http://127.0.0.1:1")  # nothing listens on port 1
+
+    result = runner.invoke(app, ["api-report", "--start", "2026-01-01", "--end", "2026-01-31"])
+
+    assert result.exit_code == 1
+    assert "could not reach the API" in result.output

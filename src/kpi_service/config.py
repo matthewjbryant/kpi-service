@@ -3,6 +3,7 @@
 from pathlib import Path
 from typing import Literal
 
+from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR"]
@@ -27,3 +28,7 @@ class Settings(BaseSettings):
     log_file: Path = Path("logs/kpi.log")
     log_level: LogLevel = "INFO"
     database_url: str = "postgresql+psycopg://kpi:kpi@localhost:5432/kpi"
+
+    # SecretStr hides the value in logs and error messages: it prints as '**********'
+    api_key: SecretStr | None = None
+    api_url: str = "http://127.0.0.1:8000"
