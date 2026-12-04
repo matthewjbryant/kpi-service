@@ -1,0 +1,52 @@
+# docker compose up --build   starts Postgres, runs migrations, then starts the API
+name: kpi-service
+
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: kpi
+      POSTGRES_PASSWORD: kpi
+      POSTGRES_DB: kpi
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kpi -d kpi"]
+      interval: 2s
+      timeout: 5s
+      retries: 15
+
+  migrate:
+    build: .
+    image: kpi-service:local
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      KPI_DATABASE_URL: postgresql+psycopg://kpi:kpi@db:5432/kpi
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    build: .
+    image: kpi-service:local
+    environment:
+      KPI_DATABASE_URL: postgresql+psycopg://kpi:kpi@db:5432/kpi
+      KPI_API_KEY: ${KPI_API_KEY:?Set KPI_API_KEY in .env or the environment}
+    ports:
+      - "8000:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  pgdata:
