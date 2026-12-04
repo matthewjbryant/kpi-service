@@ -26,3 +26,4 @@ class Settings(BaseSettings):
     data_dir: Path = Path("data")
     log_file: Path = Path("logs/kpi.log")
     log_level: LogLevel = "INFO"
+    database_url: str = "postgresql+psycopg://kpi:kpi@localhost:5432/kpi"

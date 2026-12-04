@@ -115,3 +115,15 @@ def test_data_dir_can_come_from_environment(
     assert result.exit_code == 0
     assert "£1,300" in result.output
     assert (tmp_path / "env.log").exists()
+
+
+def test_unreachable_database_fails_cleanly(
+    data_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("KPI_DATABASE_URL", "postgresql+psycopg://kpi:kpi@localhost:1/kpi")
+    monkeypatch.setenv("KPI_LOG_FILE", str(tmp_path / "kpi.log"))
+
+    result = runner.invoke(app, ["load", "--data-dir", str(data_dir)])
+
+    assert result.exit_code == 1
+    assert "could not connect to the database" in result.output
