@@ -74,3 +74,24 @@ jobs:
       - name: Stop the stack
         if: always()
         run: docker compose down --volumes
+
+  migrate:
+    needs: docker
+    # Only for commits on main, never for pull requests
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: astral-sh/setup-uv@v10.3.2
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --locked
+
+      - name: Upgrade the live database
+        env:
+          KPI_DATABASE_URL: ${{ secrets.KPI_DATABASE_URL }}
+        run: uv run alembic upgrade head
