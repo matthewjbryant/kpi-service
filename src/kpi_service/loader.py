@@ -3,6 +3,7 @@
 import csv
 import logging
 from collections.abc import Iterable
+from dataclasses import replace
 from pathlib import Path
 
 from pydantic import TypeAdapter, ValidationError
@@ -66,3 +67,15 @@ def describe_error(error: ErrorDetails) -> str:
     """Turn one Pydantic error into a short sentence, such as 'value: Input should be ...'."""
     field = ".".join(str(part) for part in error["loc"])
     return f"{field}: {error['msg']}"
+
+
+def remove_vat(result: LoadResult, vat_rate: float) -> LoadResult:
+    """Turn VAT-inclusive sales into revenue ex VAT, rounded to the penny.
+
+    With 20% VAT, £120.00 inc VAT is £100.00 ex VAT: divide by 1.2, don't take off 20%.
+    Rejected rows are left as they were, so error messages show what was in the file.
+    """
+    if vat_rate == 0:
+        return result
+    net = [replace(r, value=round(r.value / (1 + vat_rate), 2)) for r in result.records]
+    return LoadResult(records=net, rejected=result.rejected)

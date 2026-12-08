@@ -7,21 +7,29 @@ from collections.abc import Iterator
 from datetime import date
 from enum import StrEnum
 from functools import lru_cache
+from pathlib import Path
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Security, UploadFile
-from fastapi.responses import JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.security import APIKeyHeader
+from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 from sqlalchemy import Connection, Engine, Table, text
 from sqlalchemy.exc import OperationalError
 
-from kpi_service import repository, schema
+from kpi_service import charts, repository, schema
 from kpi_service.config import Settings
+from kpi_service.dashboard_data import (
+    CHANNEL_NAMES,
+    DashboardView,
+    fetch_months,
+    load_dashboard,
+    parse_channel,
+)
 from kpi_service.db import get_engine
 from kpi_service.exceptions import InvalidDataError
-from kpi_service.loader import parse_csv
-from kpi_service.metrics import summarise_months
+from kpi_service.loader import parse_csv, remove_vat
 from kpi_service.models import Channel, MonthSummary, Record, RejectedRow
 
 logger = logging.getLogger(__name__)
@@ -62,14 +70,20 @@ class IngestOut(BaseModel):
 
 
 class Dataset(StrEnum):
-    """The two tables the API can read from and write to."""
+    """The tables the API can read from and write to."""
 
     SALES = "sales"
     SPEND = "spend"
+    COST = "cost"
 
     @property
     def table(self) -> Table:
-        return schema.sales if self is Dataset.SALES else schema.spend
+        tables = {
+            Dataset.SALES: schema.sales,
+            Dataset.SPEND: schema.spend,
+            Dataset.COST: schema.cost,
+        }
+        return tables[self]
 
 
 # ---------- Dependencies: things endpoints ask for, which FastAPI supplies ----------
@@ -113,7 +127,7 @@ Conn = Annotated[Connection, Depends(get_connection)]
 
 app = FastAPI(
     title="kpi-service",
-    summary="ROI metrics from sales and spend data.",
+    summary="ROI metrics from sales, spend, and cost data.",
     version="0.1.0",
 )
 
@@ -152,12 +166,10 @@ def metrics(
     end: Annotated[date, Query(description="Last day to include (YYYY-MM-DD).")],
     channel: Annotated[Channel | None, Query(description="Leave out for all channels.")] = None,
 ) -> MetricsOut:
-    """Monthly revenue, spend, ROAS, cost of sale, and month-on-month change."""
+    """Monthly revenue (ex VAT), spend, cost, invoice margin, ROI, ROAS, and MoM change."""
     if start > end:
         raise HTTPException(400, "start must be on or before end")
-    revenue = repository.monthly_totals(conn, schema.sales, start, end, channel)
-    spend = repository.monthly_totals(conn, schema.spend, start, end, channel)
-    months = summarise_months(revenue, spend)
+    months = fetch_months(conn, start, end, channel)
     return MetricsOut(start=start, end=end, channel=channel, months=months)
 
 
@@ -180,11 +192,15 @@ def records(
 @app.post("/ingest/{dataset}", tags=["data"], dependencies=[Depends(require_api_key)])
 def ingest(
     conn: Conn,
+    settings: Annotated[Settings, Depends(get_settings)],
     dataset: Dataset,
     file: UploadFile,
     strict: Annotated[bool, Query(description="Reject the whole upload if any row fails.")] = False,
 ) -> IngestOut:
-    """Upload a CSV (date, channel, value), validate it, and upsert the good rows."""
+    """Upload a CSV (date, channel, value), validate it, and upsert the good rows.
+
+    Sales uploads include VAT, which is taken off (KPI_VAT_RATE) before saving.
+    """
     try:
         text_content = file.file.read().decode("utf-8")
     except UnicodeDecodeError as exc:
@@ -194,6 +210,10 @@ def ingest(
         result = parse_csv(io.StringIO(text_content, newline=""), file.filename or "upload.csv")
     except InvalidDataError as exc:
         raise HTTPException(422, str(exc)) from exc
+
+    # New: sales figures arrive including VAT, so take it off before saving
+    if dataset is Dataset.SALES:
+        result = remove_vat(result, settings.vat_rate)
 
     if strict and result.rejected:
         raise HTTPException(
@@ -209,4 +229,44 @@ def ingest(
         rows_received=len(result.records) + len(result.rejected),
         rows_upserted=upserted,
         rejected=result.rejected,
+    )
+
+
+# ---------- The dashboard page ----------
+
+templates = Jinja2Templates(directory=Path(__file__).with_name("templates"))
+
+DEMO_START = date(2026, 1, 1)
+DEMO_END = date(2026, 12, 31)
+
+
+def get_dashboard_view(
+    conn: Conn,
+    start: date = DEMO_START,
+    end: date = DEMO_END,
+    channel: str = "",
+) -> DashboardView:
+    """The page's figures for the dates and channel in the address bar."""
+    if start > end:
+        start, end = end, start  # be forgiving: swap a back-to-front range
+    return load_dashboard(conn, start, end, parse_channel(channel))
+
+
+@app.get("/", response_class=HTMLResponse, include_in_schema=False)
+def dashboard(
+    request: Request, view: Annotated[DashboardView, Depends(get_dashboard_view)]
+) -> HTMLResponse:
+    """The ROI dashboard: one HTML page, with the charts defined in Python."""
+    return templates.TemplateResponse(
+        request,
+        "dashboard.html",
+        {
+            "view": view,
+            "channel_names": CHANNEL_NAMES,
+            "charts": {
+                "trend": charts.trend_chart(view.months),
+                "roi": charts.roi_chart(view.months),
+                "channels": charts.channel_chart(view.channels),
+            },
+        },
     )

@@ -3,7 +3,7 @@
 from pathlib import Path
 from typing import Literal
 
-from pydantic import SecretStr
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR"]
@@ -32,3 +32,6 @@ class Settings(BaseSettings):
     # SecretStr hides the value in logs and error messages: it prints as '**********'
     api_key: SecretStr | None = None
     api_url: str = "http://127.0.0.1:8000"
+    # sales.csv holds prices including VAT; this rate is taken off when it's loaded.
+    # Set KPI_VAT_RATE=0 for data that's already ex VAT.
+    vat_rate: float = Field(default=0.2, ge=0, lt=1)

@@ -1,65 +1,66 @@
-"""Tests for the dashboard's pure functions. No Streamlit, no API, no database."""
+"""Tests for the dashboard's pure functions. No database, no browser."""
 
 from datetime import date
 
 import pytest
 
-from kpi_service.dashboard_data import channels_frame, headline, months_frame
+from kpi_service.dashboard_data import channel_totals, headline, parse_channel
+from kpi_service.metrics import summarise_months
 from kpi_service.models import Channel, MonthSummary
 
 
-def month(day: date, revenue: float, spend: float) -> MonthSummary:
-    """A MonthSummary with ROAS worked out the simple way, for test data."""
-    return MonthSummary(
-        month=day,
-        revenue=revenue,
-        spend=spend,
-        roas=revenue / spend if spend else None,
-        cost_of_sale=spend / revenue if revenue else None,
-        revenue_change=None,
-    )
+def month(day: date, revenue: float, spend: float, cost: float) -> MonthSummary:
+    """One month of test data, worked out by the real metrics code."""
+    (summary,) = summarise_months({day: revenue}, {day: spend}, {day: cost})
+    return summary
 
 
-JAN = month(date(2026, 1, 1), 54_000, 12_000)
-FEB = month(date(2026, 2, 1), 50_600, 11_500)
+JAN = month(date(2026, 1, 1), 54_000, 12_000, 31_000)  # margin 23,000, ROI +0.9167
+FEB = month(date(2026, 2, 1), 50_000, 11_000, 30_000)  # margin 20,000, ROI +0.8182
+NO_SPEND = month(date(2026, 3, 1), 1_200, 0, 700)
 
 
-def test_headline_works_out_roas_from_totals_not_an_average() -> None:
+def test_headline_works_out_roi_from_totals_not_an_average() -> None:
     result = headline([JAN, FEB])
-    assert result.revenue == 104_600
-    assert result.spend == 23_500
-    # 104,600 / 23,500, not the average of 4.50 and 4.40
-    assert result.roas == pytest.approx(4.4511, abs=1e-4)
+    assert (result.revenue, result.cost, result.invoice_margin, result.spend) == (
+        104_000,
+        61_000,
+        43_000,
+        23_000,
+    )
+    # (43,000 - 23,000) / 23,000, not the average of the two monthly ROIs
+    assert result.roi == pytest.approx(0.8696, abs=1e-4)
+    assert result.margin_rate == pytest.approx(43 / 104)
 
 
-def test_headline_with_no_spend_gives_no_roas() -> None:
-    result = headline([month(date(2026, 3, 1), 1_200, 0)])
-    assert result.roas is None
+def test_headline_with_no_spend_gives_no_roi() -> None:
+    assert headline([NO_SPEND]).roi is None
 
 
 def test_headline_of_nothing_is_zero_with_no_ratios() -> None:
     result = headline([])
-    assert (result.revenue, result.spend, result.roas, result.cost_of_sale) == (0, 0, None, None)
+    assert (result.revenue, result.spend, result.roi, result.margin_rate) == (0, 0, None, None)
 
 
-def test_months_frame_has_one_row_per_month() -> None:
-    frame = months_frame([JAN, FEB])
-    assert list(frame.columns) == ["Month", "Revenue", "Spend", "ROAS"]
-    assert frame["Revenue"].tolist() == [54_000, 50_600]
-
-
-def test_channels_frame_puts_best_roas_first_and_no_roas_last() -> None:
-    frame = channels_frame(
+def test_channel_totals_put_best_roi_first_and_no_roi_last() -> None:
+    totals = channel_totals(
         {
-            Channel.PAID_SEARCH: [JAN],  # ROAS 4.5
-            Channel.EMAIL: [month(date(2026, 1, 1), 18_000, 1_500)],  # ROAS 12
-            Channel.DISPLAY: [month(date(2026, 3, 1), 1_200, 0)],  # no ROAS
+            Channel.PAID_SEARCH: [JAN],  # ROI +92%
+            Channel.EMAIL: [month(date(2026, 1, 1), 18_000, 1_500, 10_400)],  # ROI +407%
+            Channel.DISPLAY: [NO_SPEND],  # no ROI
+            Channel.PAID_SOCIAL: [month(date(2026, 1, 1), 5_000, 4_500, 2_900)],  # ROI -53%
         }
     )
-    assert frame["Channel"].tolist() == ["Email", "Paid search", "Display"]
+    assert [t.name for t in totals] == ["Email", "Paid search", "Paid social", "Display"]
 
 
-def test_channels_frame_of_nothing_still_has_columns() -> None:
-    frame = channels_frame({})
-    assert frame.empty
-    assert list(frame.columns) == ["Channel", "Revenue", "Spend", "ROAS"]
+def test_channel_totals_of_nothing_is_empty() -> None:
+    assert channel_totals({}) == []
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [("email", Channel.EMAIL), ("", None), ("tv", None), ("EMAIL", None)],
+)
+def test_parse_channel(text: str, expected: Channel | None) -> None:
+    assert parse_channel(text) == expected
