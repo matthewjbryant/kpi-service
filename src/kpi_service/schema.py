@@ -33,7 +33,7 @@ channels = Table(
 
 
 def _measure_table(name: str) -> Table:
-    """sales and spend share one shape: one value per date and channel."""
+    """sales, spend, and cost share one shape: one value per date and channel."""
     return Table(
         name,
         metadata,
@@ -46,3 +46,4 @@ def _measure_table(name: str) -> Table:
 
 sales = _measure_table("sales")
 spend = _measure_table("spend")
+cost = _measure_table("cost")  # cost of the goods sold, ex VAT

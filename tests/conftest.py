@@ -50,3 +50,12 @@ def data_dir(tmp_path: Path) -> Path:
     (tmp_path / "sales.csv").write_text(SALES_CSV, encoding="utf-8")
     (tmp_path / "spend.csv").write_text(SPEND_CSV, encoding="utf-8")
     return tmp_path
+
+
+@pytest.fixture(autouse=True)
+def no_vat_unless_asked(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Earlier weeks' tests use VAT-free sample figures, so switch VAT off for tests.
+
+    The VAT rule itself is tested directly in test_roi_and_vat.py.
+    """
+    monkeypatch.setenv("KPI_VAT_RATE", "0")

@@ -54,7 +54,11 @@ class LoadResult:
 
 @dataclass(frozen=True)
 class MonthSummary:
-    """Revenue, spend, and derived metrics for one month."""
+    """Revenue (ex VAT), spend, cost, and derived metrics for one month.
+
+    cost, invoice_margin, and roi have defaults so that code written before week 10,
+    which builds a MonthSummary without them, still works.
+    """
 
     month: date
     revenue: float
@@ -62,3 +66,6 @@ class MonthSummary:
     roas: float | None
     cost_of_sale: float | None
     revenue_change: float | None
+    cost: float = 0.0
+    invoice_margin: float = 0.0
+    roi: float | None = None

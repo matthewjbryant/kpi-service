@@ -1,71 +1,69 @@
-"""Smoke tests: run the whole dashboard script against a fake API."""
+"""Tests for the dashboard page, with the database swapped for fixed figures."""
 
+import json
+from collections.abc import Iterator
 from datetime import date
-from pathlib import Path
 
-import httpx
 import pytest
-import streamlit as st
-from streamlit.testing.v1 import AppTest
+from fastapi.testclient import TestClient
 
-import kpi_service.client
-from kpi_service.models import Channel, MonthSummary
+from kpi_service.api import app, get_dashboard_view
+from kpi_service.dashboard_data import DashboardView, channel_totals, headline
+from kpi_service.metrics import summarise_months
+from kpi_service.models import Channel
 
-APP = Path(__file__).parents[1] / "src" / "kpi_service" / "dashboard.py"
-
-
-def fake_fetch(
-    base_url: str,
-    api_key: str,
-    start: date,
-    end: date,
-    channel: Channel | None = None,
-    **kwargs: object,
-) -> list[MonthSummary]:
-    """One month of figures, whatever was asked for."""
-    return [
-        MonthSummary(
-            month=date(2026, 1, 1),
-            revenue=54_000,
-            spend=12_000,
-            roas=4.5,
-            cost_of_sale=12_000 / 54_000,
-            revenue_change=None,
-        )
-    ]
+JAN = date(2026, 1, 1)
+CHART_DATA = '<script id="chart-data" type="application/json">'
 
 
-def broken_fetch(*args: object, **kwargs: object) -> list[MonthSummary]:
-    raise httpx.ConnectError("API asleep")
+def view_with_cost(cost: float) -> DashboardView:
+    """What load_dashboard would return for one month of paid search."""
+    months = summarise_months({JAN: 54_000}, {JAN: 12_000}, {JAN: cost})
+    return DashboardView(
+        start=JAN,
+        end=date(2026, 1, 31),
+        channel=None,
+        months=months,
+        totals=headline(months),
+        channels=channel_totals({Channel.PAID_SEARCH: months}),
+    )
 
 
-@pytest.fixture(autouse=True)
-def fresh_cache() -> None:
-    """Forget answers stored by earlier tests."""
-    st.cache_data.clear()
+@pytest.fixture
+def client() -> Iterator[TestClient]:
+    app.dependency_overrides[get_dashboard_view] = lambda: view_with_cost(31_000)
+    yield TestClient(app)
+    app.dependency_overrides.clear()
 
 
-def run_page() -> AppTest:
-    return AppTest.from_file(str(APP), default_timeout=30).run()
+def test_page_leads_with_roi_and_shows_invoice_margin(client: TestClient) -> None:
+    response = client.get("/")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/html")
+    assert "+92%" in response.text  # (23,000 - 12,000) / 12,000
+    assert "£23,000" in response.text  # 54,000 - 31,000
+    assert "42.6% of revenue" in response.text
+    assert "Revenue ex VAT" in response.text
+    assert "ROAS" not in response.text
 
 
-def test_page_shows_headline_numbers(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("KPI_API_KEY", "test-key")
-    monkeypatch.setattr(kpi_service.client, "fetch_metrics", fake_fetch)
-    page = run_page()
-    assert not page.exception
-    assert [tile.value for tile in page.metric][:3] == ["£54,000", "£12,000", "4.50"]
+def test_page_carries_every_chart_as_json(client: TestClient) -> None:
+    html = client.get("/").text
+    start = html.index(CHART_DATA) + len(CHART_DATA)
+    charts = json.loads(html[start : html.index("</script>", start)])
+    assert set(charts) == {"trend", "roi", "channels"}
 
 
-def test_page_explains_when_the_api_does_not_answer(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("KPI_API_KEY", "test-key")
-    monkeypatch.setattr(kpi_service.client, "fetch_metrics", broken_fetch)
-    page = run_page()
-    assert "didn't answer" in page.error[0].value
+def test_page_warns_when_there_is_no_cost_data(client: TestClient) -> None:
+    assert "no cost data" not in client.get("/").text
+    app.dependency_overrides[get_dashboard_view] = lambda: view_with_cost(0)
+    assert "no cost data" in client.get("/").text
 
 
-def test_page_without_a_key_says_so(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    monkeypatch.delenv("KPI_API_KEY", raising=False)
-    monkeypatch.chdir(tmp_path)  # so Settings can't find your real .env
-    page = run_page()
-    assert "KPI_API_KEY" in page.error[0].value
+def test_page_needs_no_api_key_but_metrics_still_does(client: TestClient) -> None:
+    assert client.get("/").status_code == 200
+    assert client.get("/metrics?start=2026-01-01&end=2026-01-31").status_code in (401, 503)
+
+
+def test_page_is_left_out_of_the_api_docs(client: TestClient) -> None:
+    assert "/" not in client.get("/openapi.json").json()["paths"]

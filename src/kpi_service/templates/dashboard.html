@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ROI dashboard | Kanso Insights</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Shippori+Mincho:wght@500;600;700&family=Inter:wght@400;500;600&display=swap">
+  <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+  <script src="https://cdn.jsdelivr.net/npm/echarts@5/dist/echarts.min.js"></script>
+  <style type="text/tailwindcss">
+    /* Kanso Insights brand, copied from the kansoinsights.com homepage styles. Edit here only. */
+    @theme {
+      --color-navy: #132F4F;
+      --color-kanso: #C8321F;
+      --color-cream: #F3EBDD;
+      --color-teal: #10A9B0;
+      --color-amber: #E0A33E;
+      --font-sans: Inter, Arial, sans-serif;
+      --font-serif: "Shippori Mincho", serif;
+    }
+    @layer components {
+      .eyebrow { @apply font-sans text-sm font-semibold uppercase leading-normal tracking-[.14em]; }
+      .rule { @apply my-7 h-[3px] w-24 bg-kanso; }
+      .btn { @apply inline-block rounded bg-kanso px-7 py-4 text-[17px] font-semibold leading-tight text-cream no-underline hover:bg-navy; }
+      .btn-ghost { @apply inline-block border-b-2 border-current pb-1 text-[17px] font-semibold leading-tight no-underline hover:text-kanso; }
+      .vert { @apply hidden font-serif text-[15px] tracking-[.5em] [writing-mode:vertical-rl] min-[1100px]:block; }
+      .field { @apply mt-2 block rounded border border-navy bg-cream px-3 py-2 font-sans text-base font-normal normal-case tracking-normal text-navy; }
+    }
+    :focus-visible { outline: 3px solid var(--color-teal); outline-offset: 3px; }
+  </style>
+</head>
+<body class="flex min-h-screen flex-col bg-cream font-sans text-[17px] leading-[1.7] text-navy antialiased md:text-lg">
+
+  <!-- Site header -->
+  <header class="border-b border-navy">
+    <div class="flex items-center justify-between px-[6%] py-5">
+      <a href="https://kansoinsights.com" class="flex items-center gap-3 no-underline">
+        <svg viewBox="0 0 400 400" class="h-10 w-10" aria-hidden="true">
+          <circle cx="200" cy="200" r="150" fill="none" stroke="#132F4F" stroke-width="22" stroke-linecap="round" stroke-dasharray="872 71" transform="rotate(-62 200 200)"/>
+          <rect x="133" y="212" width="34" height="50" fill="#C8321F"/>
+          <rect x="183" y="172" width="34" height="90" fill="#C8321F"/>
+          <rect x="233" y="128" width="34" height="134" fill="#C8321F"/>
+        </svg>
+        <span class="font-serif text-2xl font-bold">Kanso Insights</span>
+      </a>
+      <a href="https://kansoinsights.com" class="btn-ghost text-base">Back to site</a>
+    </div>
+  </header>
+
+  <main class="flex-1">
+
+    <!-- Hero: vertical brand text, eyebrow, serif title, red rule, filters -->
+    <section class="flex flex-wrap items-stretch gap-10 px-[6%] pt-14 pb-12">
+      <div class="vert border-r border-navy pr-5" aria-hidden="true">簡素 · SIMPLICITY</div>
+
+      <div class="flex max-w-[680px] flex-[1_1_440px] flex-col justify-center">
+        <p class="eyebrow m-0 mb-5">Kanso Insights demo · Revenue excludes VAT</p>
+        <h1 class="m-0 font-serif text-[clamp(40px,5.5vw,72px)] leading-[1.08] font-bold tracking-[-.01em]">
+          Marketing <span class="text-kanso">ROI.</span>
+        </h1>
+        <div class="rule"></div>
+        <p class="m-0 max-w-[520px] text-lg">What every £1 of marketing really returns, once product cost is counted. Made-up demo data for illustration.</p>
+      </div>
+
+      <form method="get" class="flex flex-[1_1_340px] flex-wrap content-center items-end gap-5">
+        <label class="eyebrow">From
+          <input type="date" name="start" value="{{ view.start.isoformat() }}" min="2025-01-01" max="2026-12-31" class="field">
+        </label>
+        <label class="eyebrow">To
+          <input type="date" name="end" value="{{ view.end.isoformat() }}" min="2025-01-01" max="2026-12-31" class="field">
+        </label>
+        <label class="eyebrow">Channel
+          <select name="channel" class="field">
+            <option value="">All channels</option>
+            {% for code, name in channel_names.items() %}
+            <option value="{{ code.value }}" {% if view.channel == code %}selected{% endif %}>{{ name }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <button class="btn">Update</button>
+      </form>
+
+      <div class="vert border-l border-navy pl-5" aria-hidden="true">カンソ・インサイト</div>
+    </section>
+
+    <!-- KPI row, numbered like the homepage points. ROI leads, on navy like the services. -->
+    {% set t = view.totals %}
+    <section class="mx-[6%] grid grid-cols-1 border-t border-navy sm:grid-cols-2 lg:grid-cols-4">
+      {% for numeral, label, value, note in [
+        ("一", "ROI", "n/a" if t.roi is none else "{:+.0%}".format(t.roi),
+         "Margin after spend, per £1 spent"),
+        ("二", "Invoice margin", "£{:,.0f}".format(t.invoice_margin),
+         "n/a" if t.margin_rate is none else "{:.1%} of revenue".format(t.margin_rate)),
+        ("三", "Revenue ex VAT", "£{:,.0f}".format(t.revenue), "Sales with VAT taken off"),
+        ("四", "Marketing spend", "£{:,.0f}".format(t.spend), "All paid and owned channels"),
+      ] %}
+      {% if loop.first %}
+      <div class="relative bg-navy p-7 text-cream">
+        <div class="font-serif text-[30px] leading-[1.3] font-semibold text-kanso">{{ numeral }}</div>
+        <h3 class="mt-2 mb-0 font-sans text-lg leading-tight font-semibold">{{ label }}</h3>
+        <p class="mt-2 mb-0 font-serif text-[44px] leading-[1.15] font-bold {{ 'text-cream' if t.roi is not none and t.roi < 0 else 'text-amber' }}">{{ value }}</p>
+        <p class="mt-1 mb-0 text-base leading-snug">{{ note }}</p>
+        {% if t.roi is not none and t.roi < 0 %}
+        <span class="absolute top-4 right-4 rounded border-2 border-kanso bg-cream px-3 pt-1.5 pb-1 font-serif text-sm font-bold tracking-[.16em] text-kanso uppercase shadow-[0_0_0_3px_var(--color-cream)]">Loss</span>
+        {% endif %}
+      </div>
+      {% else %}
+      <div class="border-navy p-7 max-sm:border-t sm:max-lg:even:border-l sm:max-lg:[&:nth-child(n+3)]:border-t lg:border-l">
+        <div class="font-serif text-[30px] leading-[1.3] font-semibold text-kanso">{{ numeral }}</div>
+        <h3 class="mt-2 mb-0 font-sans text-lg leading-tight font-semibold">{{ label }}</h3>
+        <p class="mt-2 mb-0 font-serif text-[36px] leading-[1.15] font-bold">{{ value }}</p>
+        <p class="mt-1 mb-0 text-base leading-snug">{{ note }}</p>
+      </div>
+      {% endif %}
+      {% endfor %}
+    </section>
+
+    {% if t.revenue and not t.cost %}
+    <p class="mx-[6%] mt-6 border-l-[3px] border-kanso pl-4 text-base">
+      There's no cost data for these dates, so invoice margin equals revenue and ROI is overstated.
+      Load a cost.csv to fix this.
+    </p>
+    {% endif %}
+
+    {% if view.months %}
+    <section class="grid gap-x-16 px-[6%] pt-14 pb-6 lg:grid-cols-2">
+      <div class="border-t border-navy pt-7 pb-8">
+        <h2 class="m-0 font-serif text-2xl leading-tight font-bold">Revenue, margin, and spend by month</h2>
+        <div id="chart-trend" class="mt-4 h-72"></div>
+      </div>
+      <div class="border-t border-navy pt-7 pb-8">
+        <h2 class="m-0 font-serif text-2xl leading-tight font-bold">ROI by month</h2>
+        <div id="chart-roi" class="mt-4 h-72"></div>
+      </div>
+      {% if view.channels %}
+      <div class="border-t border-navy pt-7 pb-8 lg:col-span-2">
+        <h2 class="m-0 font-serif text-2xl leading-tight font-bold">ROI by channel</h2>
+        <div id="chart-channels" class="mt-4 h-64"></div>
+      </div>
+      {% endif %}
+    </section>
+    <p class="mx-[6%] mb-16 max-w-[820px] text-base leading-relaxed">
+      <strong>ROI</strong> = (invoice margin − marketing spend) ÷ marketing spend.
+      <strong>Invoice margin</strong> = revenue ex VAT − cost of goods.
+      Red bars are channels or months that lost money once product cost is counted.
+    </p>
+    {% else %}
+    <p class="mx-[6%] my-14 border-t border-navy pt-7">There's no data for those dates.</p>
+    {% endif %}
+  </main>
+
+  <!-- Navy call to action and footer, as on the site -->
+  <footer class="bg-navy px-[6%] py-16 text-center text-cream">
+    <p class="eyebrow m-0">Kanso Insights</p>
+    <div class="rule mx-auto bg-teal"></div>
+    <h2 class="m-0 mx-auto max-w-[820px] font-serif text-[clamp(28px,3.5vw,44px)] leading-[1.12] font-bold">Want this for your own numbers?</h2>
+    <p class="mx-auto mt-5 max-w-[620px]">Trusted data · Focused insight · Driven by action</p>
+    <div class="mt-9 flex flex-wrap items-center justify-center gap-7">
+      <a class="btn hover:bg-cream hover:text-navy" href="https://kansoinsights.com/contact">Book a free conversation</a>
+      <a class="btn-ghost hover:text-teal" href="https://kansoinsights.com">Back to the website</a>
+    </div>
+  </footer>
+
+  <script id="chart-data" type="application/json">{{ charts | tojson }}</script>
+  <script>
+    const formats = {
+      money: (v) => (v == null ? "n/a" : "£" + Math.round(v).toLocaleString("en-GB")),
+      percent: (v) => (v == null ? "n/a" : (v > 0 ? "+" : "") + Math.round(v * 100) + "%"),
+    };
+    const axisFormats = {
+      money: (v) => "£" + (v / 1000).toLocaleString("en-GB") + "k",
+      percent: (v) => Math.round(v * 100) + "%",
+    };
+    const definitions = JSON.parse(document.getElementById("chart-data").textContent);
+    for (const [name, option] of Object.entries(definitions)) {
+      const box = document.getElementById("chart-" + name);
+      if (!box) continue;
+      const format = option.format;
+      delete option.format;
+      option.tooltip.valueFormatter = formats[format];
+      for (const axis of [option.xAxis, option.yAxis]) {
+        if (axis.type === "value") axis.axisLabel.formatter = axisFormats[format];
+      }
+      for (const series of option.series) {
+        if (series.label) series.label.formatter = (p) => formats[format](p.value);
+      }
+      const chart = echarts.init(box, null, { renderer: "svg" });
+      chart.setOption(option);
+      new ResizeObserver(() => chart.resize()).observe(box);
+    }
+  </script>
+</body>
+</html>

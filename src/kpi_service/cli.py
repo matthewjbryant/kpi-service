@@ -16,10 +16,11 @@ from sqlalchemy.exc import OperationalError
 from kpi_service import repository, schema
 from kpi_service.client import fetch_metrics
 from kpi_service.config import LogLevel, Settings
+from kpi_service.dashboard_data import fetch_months
 from kpi_service.db import get_engine
 from kpi_service.exceptions import KpiError
-from kpi_service.loader import load_records
-from kpi_service.metrics import filter_records, monthly_summary, summarise_months
+from kpi_service.loader import load_records, remove_vat
+from kpi_service.metrics import filter_records, monthly_summary
 from kpi_service.models import Channel, LoadResult, MonthSummary, RejectedRow
 
 app = typer.Typer(help="ROI reporting for kpi-service.")
@@ -103,23 +104,32 @@ def build_rejected_table(rejected: list[RejectedRow]) -> Table:
 
 
 @app.command()
-def load_csvs(data_dir: Path, strict: bool) -> tuple[LoadResult, LoadResult]:
-    """Read and validate both CSVs, show any rejected rows, and stop if --strict."""
+def load_csvs(
+    data_dir: Path, strict: bool, vat_rate: float
+) -> tuple[LoadResult, LoadResult, LoadResult]:
+    """Read and validate the CSVs, show any rejected rows, and stop if --strict.
+
+    Sales come back ex VAT. cost.csv is optional: without it, cost is empty.
+    """
+    cost_file = data_dir / "cost.csv"
     try:
-        sales = load_records(data_dir / "sales.csv")
+        sales = remove_vat(load_records(data_dir / "sales.csv"), vat_rate)
         spend = load_records(data_dir / "spend.csv")
+        cost = load_records(cost_file) if cost_file.is_file() else LoadResult([], [])
     except KpiError as exc:
         logger.error("Could not load data: %s", exc)
         err_console.print(f"[red]Error:[/red] {exc}")
         raise typer.Exit(code=1) from exc
 
-    rejected = sales.rejected + spend.rejected
+    if not cost_file.is_file():
+        logger.warning("No cost.csv in %s: invoice margin and ROI will assume zero cost", data_dir)
+    rejected = sales.rejected + spend.rejected + cost.rejected
     if rejected:
         err_console.print(build_rejected_table(rejected))
         if strict:
             err_console.print(f"[red]Error:[/red] {len(rejected)} row(s) rejected (--strict).")
             raise typer.Exit(code=1)
-    return sales, spend
+    return sales, spend, cost
 
 
 def database_error(exc: OperationalError) -> typer.Exit:
@@ -134,7 +144,10 @@ def database_error(exc: OperationalError) -> typer.Exit:
 
 DataDirOption = Annotated[
     Path | None,
-    typer.Option(help="Folder containing sales.csv and spend.csv. Default: KPI_DATA_DIR."),
+    typer.Option(
+        help="Folder containing sales.csv, spend.csv, and optionally cost.csv. "
+        "Default: KPI_DATA_DIR."
+    ),
 ]
 LogFileOption = Annotated[
     Path | None, typer.Option(help="Where to write the log. Default: KPI_LOG_FILE.")
@@ -153,7 +166,7 @@ def load(
     """Validate the CSVs and upsert them into Postgres. Safe to run repeatedly."""
     settings = Settings()
     setup_logging(log_file or settings.log_file, settings.log_level)
-    sales, spend = load_csvs(data_dir or settings.data_dir, strict)
+    sales, spend, cost = load_csvs(data_dir or settings.data_dir, strict, settings.vat_rate)
 
     try:
         engine = get_engine(settings.database_url)
@@ -162,14 +175,17 @@ def load(
             repository.upsert_channels(conn)
             written_sales = repository.upsert_records(conn, schema.sales, sales.records)
             written_spend = repository.upsert_records(conn, schema.spend, spend.records)
+            written_cost = repository.upsert_records(conn, schema.cost, cost.records)
             total_sales = repository.count_rows(conn, schema.sales)
             total_spend = repository.count_rows(conn, schema.spend)
+            total_cost = repository.count_rows(conn, schema.cost)
     except OperationalError as exc:
         raise database_error(exc) from exc
 
     console.print(
-        f"Upserted {written_sales} sales rows and {written_spend} spend rows. "
-        f"The database now holds {total_sales} sales rows and {total_spend} spend rows."
+        f"Upserted {written_sales} sales rows (ex VAT), {written_spend} spend rows, "
+        f"and {written_cost} cost rows. The database now holds {total_sales} sales rows, "
+        f"{total_spend} spend rows, and {total_cost} cost rows."
     )
 
 
@@ -179,11 +195,9 @@ def summaries_from_db(
     """Monthly totals come from SQL; the ratios are calculated in Python."""
     try:
         with get_engine(database_url).connect() as conn:
-            revenue = repository.monthly_totals(conn, schema.sales, start, end, channel)
-            spend = repository.monthly_totals(conn, schema.spend, start, end, channel)
+            return fetch_months(conn, start, end, channel)
     except OperationalError as exc:
         raise database_error(exc) from exc
-    return summarise_months(revenue, spend)
 
 
 @app.command()
@@ -219,10 +233,11 @@ def report(
     if source == Source.DB:
         summaries = summaries_from_db(settings.database_url, start_date, end_date, channel)
     else:
-        sales, spend = load_csvs(data_dir or settings.data_dir, strict)
+        sales, spend, cost = load_csvs(data_dir or settings.data_dir, strict, settings.vat_rate)
         summaries = monthly_summary(
             filter_records(sales.records, start_date, end_date, channel),
             filter_records(spend.records, start_date, end_date, channel),
+            filter_records(cost.records, start_date, end_date, channel),
         )
 
     if not summaries:
