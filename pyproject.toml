@@ -10,11 +10,11 @@ requires-python = ">=3.12"
 dependencies = [
     "alembic>=1.20.1",
     "fastapi[standard]>=0.165.1",
+    "jinja2>=3.1.6",
     "psycopg[binary]>=3.3.9",
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16.3",
     "sqlalchemy>=2.1.9",
-    "streamlit>=1.68.0",
     "tenacity>=9.2.1",
     "typer>=0.29.3",
 ]
@@ -32,7 +32,6 @@ build-backend = "uv_build"
 dev = [
     "hypothesis>=6.170.26",
     "mypy>=2.4.1",
-    "pandas-stubs>=3.1.2.261202",
     "pre-commit>=4.7.0",
     "pytest>=9.2.0",
     "pytest-cov>=7.1.0",
