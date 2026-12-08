@@ -29,5 +29,5 @@ def engine(database_url: str) -> Iterator[Engine]:
     engine = get_engine(database_url)
     yield engine
     with engine.begin() as conn:
-        conn.execute(text("TRUNCATE sales, spend, channels"))
+        conn.execute(text("TRUNCATE sales, spend, cost, channels"))
     engine.dispose()

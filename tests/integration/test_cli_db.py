@@ -29,7 +29,7 @@ def test_load_twice_gives_same_row_counts(data_dir: Path) -> None:
 
     assert first.exit_code == 0, first.output
     assert second.exit_code == 0, second.output
-    expected = "The database now holds 4 sales rows and 4 spend rows."
+    expected = "The database now holds 4 sales rows, 4 spend rows, and 0 cost rows."
     # Rich wraps long lines to the terminal width, so compare with whitespace collapsed
     assert expected in " ".join(first.output.split())
     assert expected in " ".join(second.output.split())
