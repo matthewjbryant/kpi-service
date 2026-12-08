@@ -6,8 +6,8 @@ Marketing ROI metrics (revenue, spend, ROAS, cost of sale, and month-on-month ch
 served by a tested, typed Python service: a command-line tool and an authenticated
 REST API over PostgreSQL.
 
-**Live API docs:** https://kpi-service.onrender.com/docs
-(free hosting, so the first request after a quiet spell takes about a minute)
+**Live demo:** https://kansoinsights.com/roi-demo, or on its own at https://demo.kansoinsights.com
+**Live API docs:** https://demo.kansoinsights.com/docs
 
 ## What it does
 
@@ -37,6 +37,7 @@ Interactive API docs are at http://localhost:8000/docs.
 | Method | Path | Key needed | Returns |
 | --- | --- | --- | --- |
 | GET | `/health` | No | Whether the API and database are up |
+| GET | `/ping` | No | `ok`, without touching the database (for health checks and the pinger) |
 | GET | `/channels` | Yes | The marketing channels |
 | GET | `/metrics?start=&end=&channel=` | Yes | Monthly revenue, spend, ROAS, cost of sale, and change |
 | GET | `/records/{sales or spend}` | Yes | Raw rows, a page at a time |
