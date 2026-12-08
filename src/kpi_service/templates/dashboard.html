@@ -30,9 +30,10 @@
     :focus-visible { outline: 3px solid var(--color-teal); outline-offset: 3px; }
   </style>
 </head>
-<body class="flex min-h-screen flex-col bg-cream font-sans text-[17px] leading-[1.7] text-navy antialiased md:text-lg">
+<body class="flex {{ '' if embed else 'min-h-screen' }} flex-col bg-cream font-sans text-[17px] leading-[1.7] text-navy antialiased md:text-lg">
 
-  <!-- Site header -->
+  {% if not embed %}
+  <!-- Site header (left out when embedded: the Kanso website has its own) -->
   <header class="border-b border-navy">
     <div class="flex items-center justify-between px-[6%] py-5">
       <a href="https://kansoinsights.com" class="flex items-center gap-3 no-underline">
@@ -47,11 +48,13 @@
       <a href="https://kansoinsights.com" class="btn-ghost text-base">Back to site</a>
     </div>
   </header>
+  {% endif %}
 
   <main class="flex-1">
 
-    <!-- Hero: vertical brand text, eyebrow, serif title, red rule, filters -->
-    <section class="flex flex-wrap items-stretch gap-10 px-[6%] pt-14 pb-12">
+    <!-- Hero: vertical brand text, eyebrow, serif title, red rule, filters. Embedded, only the filters show. -->
+    <section class="flex flex-wrap items-stretch gap-10 px-[6%] {{ 'pt-8 pb-8' if embed else 'pt-14 pb-12' }}">
+      {% if not embed %}
       <div class="vert border-r border-navy pr-5" aria-hidden="true">簡素 · SIMPLICITY</div>
 
       <div class="flex max-w-[680px] flex-[1_1_440px] flex-col justify-center">
@@ -62,8 +65,10 @@
         <div class="rule"></div>
         <p class="m-0 max-w-[520px] text-lg">What every £1 of marketing really returns, once product cost is counted. Made-up demo data for illustration.</p>
       </div>
+      {% endif %}
 
       <form method="get" class="flex flex-[1_1_340px] flex-wrap content-center items-end gap-5">
+        {% if embed %}<input type="hidden" name="embed" value="1">{% endif %}
         <label class="eyebrow">From
           <input type="date" name="start" value="{{ view.start.isoformat() }}" min="2025-01-01" max="2026-12-31" class="field">
         </label>
@@ -81,7 +86,9 @@
         <button class="btn">Update</button>
       </form>
 
+      {% if not embed %}
       <div class="vert border-l border-navy pl-5" aria-hidden="true">カンソ・インサイト</div>
+      {% endif %}
     </section>
 
     <!-- KPI row, numbered like the homepage points. ROI leads, on navy like the services. -->
@@ -140,7 +147,7 @@
       </div>
       {% endif %}
     </section>
-    <p class="mx-[6%] mb-16 max-w-[820px] text-base leading-relaxed">
+    <p class="mx-[6%] {{ 'mb-8' if embed else 'mb-16' }} max-w-[820px] text-base leading-relaxed">
       <strong>ROI</strong> = (invoice margin − marketing spend) ÷ marketing spend.
       <strong>Invoice margin</strong> = revenue ex VAT − cost of goods.
       Red bars are channels or months that lost money once product cost is counted.
@@ -150,7 +157,8 @@
     {% endif %}
   </main>
 
-  <!-- Navy call to action and footer, as on the site -->
+  {% if not embed %}
+  <!-- Navy call to action and footer, as on the site (left out when embedded) -->
   <footer class="bg-navy px-[6%] py-16 text-center text-cream">
     <p class="eyebrow m-0">Kanso Insights</p>
     <div class="rule mx-auto bg-teal"></div>
@@ -161,6 +169,7 @@
       <a class="btn-ghost hover:text-teal" href="https://kansoinsights.com">Back to the website</a>
     </div>
   </footer>
+  {% endif %}
 
   <script id="chart-data" type="application/json">{{ charts | tojson }}</script>
   <script>
@@ -190,5 +199,16 @@
       new ResizeObserver(() => chart.resize()).observe(box);
     }
   </script>
+  {% if embed %}
+  <script>
+    // Inside the Kanso website: tell the page around us how tall we are, so it can size
+    // the iframe and visitors never see a second scrollbar. Only a number is sent.
+    const sendHeight = () => window.parent.postMessage(
+      { type: "kanso-dashboard-height", height: document.documentElement.scrollHeight }, "*"
+    );
+    new ResizeObserver(sendHeight).observe(document.body);
+    window.addEventListener("load", sendHeight);
+  </script>
+  {% endif %}
 </body>
 </html>

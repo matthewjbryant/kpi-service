@@ -35,3 +35,8 @@ class Settings(BaseSettings):
     # sales.csv holds prices including VAT; this rate is taken off when it's loaded.
     # Set KPI_VAT_RATE=0 for data that's already ex VAT.
     vat_rate: float = Field(default=0.2, ge=0, lt=1)
+    # Sites allowed to show the dashboard inside an iframe, separated by spaces.
+    # 'self' is the API's own address; *.squarespace.com covers the Squarespace editor.
+    frame_ancestors: str = (
+        "'self' https://kansoinsights.com https://www.kansoinsights.com https://*.squarespace.com"
+    )
