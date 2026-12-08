@@ -145,6 +145,16 @@ def database_unavailable(request: Request, exc: OperationalError) -> JSONRespons
 # ---------- Endpoints ----------
 
 
+@app.api_route("/ping", methods=["GET", "HEAD"], include_in_schema=False)
+def ping() -> dict[str, str]:
+    """Is the app up? Never touches the database, so Neon can sleep between visitors.
+
+    Render's health check and the free pinger both call this. /health still checks the
+    database for when you want to know that too.
+    """
+    return {"status": "ok"}
+
+
 @app.get("/health", tags=["system"])
 def health(conn: Conn) -> HealthOut:
     """Is the API up, and can it reach the database? No API key needed."""
@@ -254,14 +264,22 @@ def get_dashboard_view(
 
 @app.get("/", response_class=HTMLResponse, include_in_schema=False)
 def dashboard(
-    request: Request, view: Annotated[DashboardView, Depends(get_dashboard_view)]
+    request: Request,
+    view: Annotated[DashboardView, Depends(get_dashboard_view)],
+    settings: Annotated[Settings, Depends(get_settings)],
+    embed: bool = False,
 ) -> HTMLResponse:
-    """The ROI dashboard: one HTML page, with the charts defined in Python."""
-    return templates.TemplateResponse(
+    """The ROI dashboard: one HTML page, with the charts defined in Python.
+
+    ?embed=1 leaves out the page's own header and footer, for showing it inside the
+    Kanso website, which has its own.
+    """
+    response = templates.TemplateResponse(
         request,
         "dashboard.html",
         {
             "view": view,
+            "embed": embed,
             "channel_names": CHANNEL_NAMES,
             "charts": {
                 "trend": charts.trend_chart(view.months),
@@ -270,3 +288,6 @@ def dashboard(
             },
         },
     )
+    # Only the sites listed in KPI_FRAME_ANCESTORS may show this page in an iframe
+    response.headers["Content-Security-Policy"] = f"frame-ancestors {settings.frame_ancestors}"
+    return response
