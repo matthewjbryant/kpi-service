@@ -33,6 +33,8 @@ services:
     environment:
       KPI_DATABASE_URL: postgresql+psycopg://kpi:kpi@db:5432/kpi
       KPI_API_KEY: ${KPI_API_KEY:?Set KPI_API_KEY in .env or the environment}
+      KPI_ANTHROPIC_API_KEY: ${KPI_ANTHROPIC_API_KEY}
+      KPI_ASK_ENABLED: ${KPI_ASK_ENABLED:-false}
     ports:
       - "8000:8000"
     depends_on:

@@ -22,7 +22,7 @@
     @layer components {
       .eyebrow { @apply font-sans text-sm font-semibold uppercase leading-normal tracking-[.14em]; }
       .rule { @apply my-7 h-[3px] w-24 bg-kanso; }
-      .btn { @apply inline-block rounded bg-kanso px-7 py-4 text-[17px] font-semibold leading-tight text-cream no-underline hover:bg-navy; }
+      .btn { @apply inline-block rounded bg-kanso px-7 py-4 text-[17px] font-semibold leading-tight text-cream no-underline hover:bg-navy disabled:opacity-60; }
       .btn-ghost { @apply inline-block border-b-2 border-current pb-1 text-[17px] font-semibold leading-tight no-underline hover:text-kanso; }
       .vert { @apply hidden font-serif text-[15px] tracking-[.5em] [writing-mode:vertical-rl] min-[1100px]:block; }
       .field { @apply mt-2 block rounded border border-navy bg-cream px-3 py-2 font-sans text-base font-normal normal-case tracking-normal text-navy; }
@@ -130,6 +130,23 @@
     </p>
     {% endif %}
 
+    {% if ask_enabled %}
+    <!-- Ask a question: Claude answers from the same figures as the charts -->
+    <section class="mx-[6%] mt-14 border-t border-navy pt-7" aria-labelledby="ask-heading">
+      <h2 id="ask-heading" class="m-0 font-serif text-2xl leading-tight font-bold">Ask about this data</h2>
+      <p class="mt-2 mb-0 max-w-[720px] text-base">Ask in plain English, such as "Which channel had the best ROI in March 2026?" or "Show me spend by channel for Q1 as a bar chart". Answers use the real figures, never guesses.</p>
+      <form id="ask-form" class="mt-5 flex max-w-[820px] flex-wrap items-end gap-4">
+        <label class="eyebrow flex-[1_1_420px]">Your question
+          <input type="text" name="question" maxlength="300" required autocomplete="off" class="field w-full">
+        </label>
+        <button class="btn">Ask</button>
+      </form>
+      <p id="ask-answer" class="mt-6 mb-0 max-w-[820px] text-lg" aria-live="polite"></p>
+      <div id="ask-chart"></div>
+      <div id="ask-figures" class="mt-4 max-w-[820px] text-base"></div>
+    </section>
+    {% endif %}
+
     {% if view.months %}
     <section class="grid gap-x-16 px-[6%] pt-14 pb-6 lg:grid-cols-2">
       <div class="border-t border-navy pt-7 pb-8">
@@ -181,10 +198,9 @@
       money: (v) => "£" + (v / 1000).toLocaleString("en-GB") + "k",
       percent: (v) => Math.round(v * 100) + "%",
     };
-    const definitions = JSON.parse(document.getElementById("chart-data").textContent);
-    for (const [name, option] of Object.entries(definitions)) {
-      const box = document.getElementById("chart-" + name);
-      if (!box) continue;
+
+    // Draw one chart definition from Python into a box on the page
+    function drawChart(box, option) {
       const format = option.format;
       delete option.format;
       option.tooltip.valueFormatter = formats[format];
@@ -197,6 +213,83 @@
       const chart = echarts.init(box, null, { renderer: "svg" });
       chart.setOption(option);
       new ResizeObserver(() => chart.resize()).observe(box);
+    }
+
+    const definitions = JSON.parse(document.getElementById("chart-data").textContent);
+    for (const [name, option] of Object.entries(definitions)) {
+      const box = document.getElementById("chart-" + name);
+      if (box) drawChart(box, option);
+    }
+
+    // The question box: only on the page when KPI_ASK_ENABLED is true
+    const askForm = document.getElementById("ask-form");
+    if (askForm) {
+      const answerBox = document.getElementById("ask-answer");
+      const chartBox = document.getElementById("ask-chart");
+      const figuresBox = document.getElementById("ask-figures");
+
+      const describe = (f) =>
+        `${f.channel}, ${f.start} to ${f.end}: ROI ${formats.percent(f.totals.roi)}, ` +
+        `invoice margin ${formats.money(f.totals.invoice_margin)}, ` +
+        `spend ${formats.money(f.totals.spend)}, revenue ex VAT ${formats.money(f.totals.revenue)}.`;
+
+      askForm.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const question = askForm.question.value.trim();
+        if (!question) return;
+        const button = askForm.querySelector("button");
+        button.disabled = true;
+        answerBox.textContent = "Thinking…";
+        chartBox.replaceChildren();
+        figuresBox.replaceChildren();
+        try {
+          const response = await fetch("/page/ask", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ question }),
+          });
+          if (!response.ok) {
+            throw new Error(response.status === 422
+              ? "Please keep questions under 300 characters."
+              : "Sorry, something went wrong. Please try again.");
+          }
+          const data = await response.json();
+          answerBox.textContent = data.answer;
+
+          if (data.chart) {
+            const title = document.createElement("h3");
+            title.className = "mt-6 mb-0 font-serif text-xl font-bold";
+            title.textContent = data.chart_title || "Chart";
+            const box = document.createElement("div");
+            box.className = "mt-4 h-72";
+            chartBox.append(title, box);
+            drawChart(box, data.chart);
+          }
+
+          if (data.figures.length) {
+            const heading = document.createElement("p");
+            heading.className = "eyebrow mt-6 mb-2";
+            heading.textContent = "Figures used";
+            const list = document.createElement("ul");
+            list.className = "m-0 list-disc pl-5";
+            for (const f of data.figures) {
+              const item = document.createElement("li");
+              item.textContent = describe(f);
+              list.append(item);
+              for (const c of f.channels || []) {
+                const row = document.createElement("li");
+                row.textContent = `${c.name}: ROI ${formats.percent(c.roi)}, spend ${formats.money(c.spend)}`;
+                list.append(row);
+              }
+            }
+            figuresBox.append(heading, list);
+          }
+        } catch (error) {
+          answerBox.textContent = error.message;
+        } finally {
+          button.disabled = false;
+        }
+      });
     }
   </script>
   {% if embed %}

@@ -40,3 +40,9 @@ class Settings(BaseSettings):
     frame_ancestors: str = (
         "'self' https://kansoinsights.com https://www.kansoinsights.com https://*.squarespace.com"
     )
+
+    # Claude, for the question box (week 12). The key comes from the Claude Console.
+    anthropic_api_key: SecretStr | None = None
+    claude_model: str = "claude-haiku-5-5"
+    # The question box on the public page stays off until week 13's limits pass
+    ask_enabled: bool = False

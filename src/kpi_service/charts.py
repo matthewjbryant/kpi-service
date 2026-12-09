@@ -4,6 +4,7 @@ Each function returns a plain dict that the page hands to ECharts unchanged.
 Python decides what every chart shows; the browser only draws it.
 """
 
+from collections.abc import Mapping
 from typing import Any
 
 from kpi_service.dashboard_data import ChannelTotal
@@ -142,6 +143,101 @@ def channel_chart(channels: list[ChannelTotal]) -> Chart:
                     "barMaxWidth": 22,
                     "label": {"show": True, "position": "right", "color": NAVY},
                     "data": [_signed_bar(c.roi, [0, 2, 2, 0]) for c in top_down],
+                }
+            ],
+        }
+    )
+    return chart
+
+
+# ---------- Charts that Claude asks for (week 12) ----------
+
+MEASURE_NAMES = {
+    "revenue": "Revenue ex VAT",
+    "invoice_margin": "Invoice margin",
+    "spend": "Marketing spend",
+    "roi": "ROI",
+}
+SERIES_COLOURS = [NAVY, RED, "#10A9B0", "#E0A33E"]  # navy, red, teal, and amber
+
+
+def _measure_value(row: MonthSummary | ChannelTotal, measure: str) -> float | None:
+    """One measure from a month or a channel total, by name."""
+    values: dict[str, float | None] = {
+        "revenue": row.revenue,
+        "invoice_margin": row.invoice_margin,
+        "spend": row.spend,
+        "roi": row.roi,
+    }
+    return values[measure]
+
+
+def _format_for(measure: str) -> str:
+    return "percent" if measure == "roi" else "money"
+
+
+def month_chart(kind: str, measure: str, lines: Mapping[str, list[MonthSummary]]) -> Chart:
+    """One measure by month, with one series for each entry in lines.
+
+    kind is "line", "bar", or "stacked_bar". The assistant checks the choices first.
+    """
+    months = sorted({m.month for rows in lines.values() for m in rows})
+    series: list[Chart] = []
+    for i, (name, rows) in enumerate(lines.items()):
+        colour = SERIES_COLOURS[i % len(SERIES_COLOURS)]
+        by_month = {m.month: _measure_value(m, measure) for m in rows}
+        values = [by_month.get(month) for month in months]
+        one: Chart = {
+            "name": name,
+            "type": "line" if kind == "line" else "bar",
+            "itemStyle": {"color": colour},
+            "data": [None if v is None else round(v, 4) for v in values],
+        }
+        if kind == "line":
+            one.update(
+                {"smooth": True, "showSymbol": False, "lineStyle": {"width": 3, "color": colour}}
+            )
+        else:
+            one["barMaxWidth"] = 28
+        if kind == "stacked_bar":
+            one["stack"] = "total"
+        series.append(one)
+
+    chart = _base(_format_for(measure))
+    chart.update(
+        {
+            "legend": {"top": 0, "left": 0, "icon": "roundRect", "textStyle": {"color": NAVY}},
+            "xAxis": {
+                **_category_axis([d.strftime("%b %Y") for d in months]),
+                "boundaryGap": kind != "line",
+            },
+            "yAxis": _value_axis(),
+            "series": series,
+        }
+    )
+    return chart
+
+
+def channel_measure_chart(measure: str, channels: list[ChannelTotal]) -> Chart:
+    """One measure for each channel as horizontal bars, largest at the top. Losses are red."""
+    # Smallest first, because ECharts draws the first category at the bottom
+    ranked = sorted(
+        (c for c in channels if _measure_value(c, measure) is not None),
+        key=lambda c: _measure_value(c, measure) or 0.0,
+    )
+    chart = _base(_format_for(measure))
+    chart.update(
+        {
+            "tooltip": {**chart["tooltip"], "trigger": "item"},
+            "xAxis": _value_axis(),
+            "yAxis": _category_axis([c.name for c in ranked]),
+            "series": [
+                {
+                    "name": MEASURE_NAMES[measure],
+                    "type": "bar",
+                    "barMaxWidth": 22,
+                    "label": {"show": True, "position": "right", "color": NAVY},
+                    "data": [_signed_bar(_measure_value(c, measure), [0, 2, 2, 0]) for c in ranked],
                 }
             ],
         }
