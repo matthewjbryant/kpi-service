@@ -6,19 +6,21 @@ import secrets
 from collections.abc import Iterator
 from datetime import date
 from enum import StrEnum
-from functools import lru_cache
+from functools import lru_cache, partial
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
+from anthropic import APIError
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Security, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.security import APIKeyHeader
 from fastapi.templating import Jinja2Templates
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import Connection, Engine, Table, text
 from sqlalchemy.exc import OperationalError
 
 from kpi_service import charts, repository, schema
+from kpi_service.assistant import Fetch, Send, ask, claude_sender
 from kpi_service.config import Settings
 from kpi_service.dashboard_data import (
     CHANNEL_NAMES,
@@ -280,6 +282,7 @@ def dashboard(
         {
             "view": view,
             "embed": embed,
+            "ask_enabled": settings.ask_enabled,
             "channel_names": CHANNEL_NAMES,
             "charts": {
                 "trend": charts.trend_chart(view.months),
@@ -291,3 +294,72 @@ def dashboard(
     # Only the sites listed in KPI_FRAME_ANCESTORS may show this page in an iframe
     response.headers["Content-Security-Policy"] = f"frame-ancestors {settings.frame_ancestors}"
     return response
+
+
+# ---------- Questions, answered by Claude ----------
+
+
+class AskIn(BaseModel):
+    question: str = Field(
+        min_length=1, max_length=300, description="A question about the demo data."
+    )
+
+
+class AskOut(BaseModel):
+    answer: str
+    figures: list[dict[str, Any]]
+    chart: dict[str, Any] | None
+    chart_title: str | None
+
+
+def get_fetch(conn: Conn) -> Fetch:
+    """How the assistant reads figures: the same fetch_months as GET /metrics."""
+    return partial(fetch_months, conn)
+
+
+def get_send(settings: Annotated[Settings, Depends(get_settings)]) -> Send:
+    """A function that sends one request to Claude. Tests swap in a fake."""
+    if settings.anthropic_api_key is None:
+        raise HTTPException(503, "KPI_ANTHROPIC_API_KEY is not set")
+    return claude_sender(settings.anthropic_api_key.get_secret_value(), settings.claude_model)
+
+
+def require_ask_enabled(settings: Annotated[Settings, Depends(get_settings)]) -> None:
+    """The page's question box answers only when KPI_ASK_ENABLED is true."""
+    if not settings.ask_enabled:
+        raise HTTPException(404, "Not Found")
+
+
+def _answer(body: AskIn, send: Send, fetch: Fetch) -> AskOut:
+    try:
+        result = ask(body.question.strip(), send, fetch)
+    except APIError as exc:
+        logger.error("Claude request failed: %s", exc)
+        raise HTTPException(502, "Claude is unavailable right now. Please try again.") from exc
+    logger.info("ask used %d input and %d output tokens", result.input_tokens, result.output_tokens)
+    return AskOut(
+        answer=result.text,
+        figures=result.figures,
+        chart=result.chart,
+        chart_title=result.chart_title,
+    )
+
+
+@app.post("/ask", tags=["questions"], dependencies=[Depends(require_api_key)])
+def ask_question(
+    body: AskIn,
+    send: Annotated[Send, Depends(get_send)],
+    fetch: Annotated[Fetch, Depends(get_fetch)],
+) -> AskOut:
+    """Ask about the data in plain English. Claude answers from get_metrics, never guesses."""
+    return _answer(body, send, fetch)
+
+
+@app.post("/page/ask", include_in_schema=False, dependencies=[Depends(require_ask_enabled)])
+def page_ask(
+    body: AskIn,
+    send: Annotated[Send, Depends(get_send)],
+    fetch: Annotated[Fetch, Depends(get_fetch)],
+) -> AskOut:
+    """The dashboard's question box. No API key, so it stays off in production until week 13."""
+    return _answer(body, send, fetch)
