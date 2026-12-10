@@ -46,3 +46,10 @@ class Settings(BaseSettings):
     claude_model: str = "claude-haiku-5-5"
     # The question box on the public page stays off until week 13's limits pass
     ask_enabled: bool = False
+    # Limits for the public question box (week 13)
+    ask_per_visitor_per_hour: int = 10
+    ask_per_day: int = 200  # every visitor together
+    ask_daily_budget_usd: float = 1.0
+    # Claude prices in US dollars per million tokens, for the spend cap. Haiku 5.5 by default.
+    price_input_per_mtok: float = 0.10
+    price_output_per_mtok: float = 0.50

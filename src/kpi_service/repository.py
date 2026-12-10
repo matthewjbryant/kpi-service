@@ -6,6 +6,7 @@ from datetime import date
 from sqlalchemy import Connection, Date, Table, cast, func, select
 from sqlalchemy.dialects.postgresql import insert
 
+from kpi_service import schema
 from kpi_service.models import Channel, Record
 from kpi_service.schema import channels
 
@@ -87,3 +88,32 @@ def fetch_records(conn: Connection, table: Table, limit: int, offset: int) -> li
         Record(date=row.date, channel=Channel(row.channel), value=float(row.value))
         for row in conn.execute(query)
     ]
+
+
+def log_question(
+    conn: Connection,
+    *,
+    source: str,
+    model: str,
+    question: str,
+    answer: str,
+    tool_calls: list[str],
+    input_tokens: int,
+    output_tokens: int,
+    cost_usd: float,
+    duration_ms: int,
+) -> None:
+    """Save one answered question. The caller commits."""
+    conn.execute(
+        schema.questions.insert().values(
+            source=source,
+            model=model,
+            question=question,
+            answer=answer,
+            tool_calls=",".join(tool_calls)[:200],
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            cost_usd=round(cost_usd, 6),
+            duration_ms=duration_ms,
+        )
+    )
