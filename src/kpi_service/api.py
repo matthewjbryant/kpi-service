@@ -3,7 +3,8 @@
 import io
 import logging
 import secrets
-from collections.abc import Iterator
+import time
+from collections.abc import Callable, Iterator
 from datetime import date
 from enum import StrEnum
 from functools import lru_cache, partial
@@ -31,6 +32,7 @@ from kpi_service.dashboard_data import (
 )
 from kpi_service.db import get_engine
 from kpi_service.exceptions import InvalidDataError
+from kpi_service.limits import DailyBudget, RateLimiter, question_cost, visitor_key
 from kpi_service.loader import parse_csv, remove_vat
 from kpi_service.models import Channel, MonthSummary, Record, RejectedRow
 
@@ -330,13 +332,81 @@ def require_ask_enabled(settings: Annotated[Settings, Depends(get_settings)]) ->
         raise HTTPException(404, "Not Found")
 
 
-def _answer(body: AskIn, send: Send, fetch: Fetch) -> AskOut:
+@lru_cache
+def get_limiter() -> RateLimiter:
+    """One limiter for the whole app, so every request counts against the same totals."""
+    settings = get_settings()
+    return RateLimiter(settings.ask_per_visitor_per_hour, settings.ask_per_day)
+
+
+@lru_cache
+def get_budget() -> DailyBudget:
+    """One daily budget for the whole app, shared by both question routes."""
+    return DailyBudget(get_settings().ask_daily_budget_usd)
+
+
+QuestionLog = Callable[..., None]
+
+
+def get_question_log(conn: Conn) -> QuestionLog:
+    """Saves each answered question to the questions table. Tests swap in a list."""
+
+    def record(**fields: Any) -> None:
+        repository.log_question(conn, **fields)
+        conn.commit()
+
+    return record
+
+
+def _answer(
+    body: AskIn,
+    source: str,
+    send: Send,
+    fetch: Fetch,
+    settings: Settings,
+    budget: DailyBudget,
+    log: QuestionLog,
+) -> AskOut:
+    if not budget.allows():
+        raise HTTPException(
+            429, "The demo has reached today's question budget. Please try tomorrow."
+        )
+    question = body.question.strip()
+    started = time.perf_counter()
     try:
-        result = ask(body.question.strip(), send, fetch)
+        result = ask(question, send, fetch)
     except APIError as exc:
         logger.error("Claude request failed: %s", exc)
         raise HTTPException(502, "Claude is unavailable right now. Please try again.") from exc
-    logger.info("ask used %d input and %d output tokens", result.input_tokens, result.output_tokens)
+    cost = question_cost(
+        result.input_tokens,
+        result.output_tokens,
+        settings.price_input_per_mtok,
+        settings.price_output_per_mtok,
+    )
+    budget.add(cost)
+    duration_ms = round((time.perf_counter() - started) * 1000)
+    try:
+        log(
+            source=source,
+            model=settings.claude_model,
+            question=question,
+            answer=result.text,
+            tool_calls=result.tool_calls,
+            input_tokens=result.input_tokens,
+            output_tokens=result.output_tokens,
+            cost_usd=cost,
+            duration_ms=duration_ms,
+        )
+    except Exception:  # a logging problem must never cost the visitor their answer
+        logger.exception("Couldn't save the question to the log")
+    logger.info(
+        "Question answered in %d ms: %d tool calls, $%.5f, $%.4f spent today",
+        duration_ms,
+        len(result.tool_calls),
+        cost,
+        budget.spent_today(),
+    )
     return AskOut(
         answer=result.text,
         figures=result.figures,
@@ -350,16 +420,30 @@ def ask_question(
     body: AskIn,
     send: Annotated[Send, Depends(get_send)],
     fetch: Annotated[Fetch, Depends(get_fetch)],
+    settings: Annotated[Settings, Depends(get_settings)],
+    budget: Annotated[DailyBudget, Depends(get_budget)],
+    log: Annotated[QuestionLog, Depends(get_question_log)],
 ) -> AskOut:
     """Ask about the data in plain English. Claude answers from get_metrics, never guesses."""
-    return _answer(body, send, fetch)
+    return _answer(body, "api", send, fetch, settings, budget, log)
 
 
 @app.post("/page/ask", include_in_schema=False, dependencies=[Depends(require_ask_enabled)])
 def page_ask(
+    request: Request,
     body: AskIn,
+    limiter: Annotated[RateLimiter, Depends(get_limiter)],
     send: Annotated[Send, Depends(get_send)],
     fetch: Annotated[Fetch, Depends(get_fetch)],
+    settings: Annotated[Settings, Depends(get_settings)],
+    budget: Annotated[DailyBudget, Depends(get_budget)],
+    log: Annotated[QuestionLog, Depends(get_question_log)],
 ) -> AskOut:
-    """The dashboard's question box. No API key, so it stays off in production until week 13."""
-    return _answer(body, send, fetch)
+    """The dashboard's question box: no API key, so limited per visitor and per day."""
+    visitor = visitor_key(
+        request.headers.get("x-forwarded-for"), request.client.host if request.client else None
+    )
+    reason = limiter.check(visitor)
+    if reason:
+        raise HTTPException(429, reason)
+    return _answer(body, "page", send, fetch, settings, budget, log)

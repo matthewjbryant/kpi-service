@@ -196,12 +196,15 @@ class Answer:
     figures: list[dict[str, Any]] = field(default_factory=list)
     chart: charts.Chart | None = None
     chart_title: str | None = None
+    chart_spec: ChartSpec | None = None  # Claude's choices, for the chart evals
+    tool_calls: list[str] = field(default_factory=list)  # tool names, in order
     input_tokens: int = 0
     output_tokens: int = 0
 
 
 def _run_tool(block: ToolUseBlock, fetch: Fetch, answer: Answer) -> ToolResultBlockParam:
     """Run one tool Claude asked for. Bad input goes back to Claude as an error to fix."""
+    answer.tool_calls.append(block.name)
     try:
         if block.name == "get_metrics":
             figures = get_metrics(MetricsQuery.model_validate(block.input), fetch)
@@ -211,6 +214,7 @@ def _run_tool(block: ToolUseBlock, fetch: Fetch, answer: Answer) -> ToolResultBl
             spec = ChartSpec.model_validate(block.input)
             answer.chart = make_chart(spec, fetch)
             answer.chart_title = spec.title
+            answer.chart_spec = spec
             content = "The chart is ready and will be shown beside your answer."
         else:
             raise ValueError(f"there's no tool called {block.name}")

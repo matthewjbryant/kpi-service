@@ -144,6 +144,7 @@
       <p id="ask-answer" class="mt-6 mb-0 max-w-[820px] text-lg" aria-live="polite"></p>
       <div id="ask-chart"></div>
       <div id="ask-figures" class="mt-4 max-w-[820px] text-base"></div>
+      <p class="mt-4 mb-0 max-w-[820px] text-sm">Answers are written by Claude from made-up demo data, using the figures shown. Questions are logged to improve the demo; no personal details are collected.</p>
     </section>
     {% endif %}
 
@@ -248,6 +249,7 @@
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ question }),
           });
+          if (response.status === 429) throw new Error((await response.json()).detail);
           if (!response.ok) {
             throw new Error(response.status === 422
               ? "Please keep questions under 300 characters."
