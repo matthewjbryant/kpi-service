@@ -239,7 +239,9 @@ def ask(question: str, send: Send, fetch: Fetch) -> Answer:
         tool_uses = [b for b in response.content if isinstance(b, ToolUseBlock)]
         if response.stop_reason != "tool_use" or not tool_uses:
             answer.text = "".join(b.text for b in response.content if isinstance(b, TextBlock))
-            answer.text = answer.text.strip()
+            answer.text = answer.text.strip() or (
+                "Sorry, I couldn't put that into words. Try asking it another way."
+            )
             return answer
         messages.append({"role": "assistant", "content": response.content})
         results = [_run_tool(b, fetch, answer) for b in tool_uses]
@@ -255,7 +257,7 @@ def claude_sender(api_key: str, model: str) -> Send:
     def send(messages: list[MessageParam]) -> Message:
         return client.messages.create(
             model=model,
-            max_tokens=1024,
+            max_tokens=4096,  # room for Claude's own reasoning as well as the answer
             system=SYSTEM_PROMPT,
             tools=TOOLS,
             messages=messages,
