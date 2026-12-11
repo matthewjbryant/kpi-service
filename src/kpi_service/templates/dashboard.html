@@ -147,6 +147,22 @@
       <p class="mt-4 mb-0 max-w-[820px] text-sm">Answers are written by Claude from made-up demo data, using the figures shown. Questions are logged to improve the demo; no personal details are collected.</p>
     </section>
     {% endif %}
+    {% if dashboards_enabled %}
+    <!-- Build a dashboard (week 14): Claude designs it, Python draws it -->
+    <section class="mx-[6%] mt-14 border-t border-navy pt-7" aria-labelledby="build-heading">
+      <h2 id="build-heading" class="m-0 font-serif text-2xl leading-tight font-bold">Build me a dashboard</h2>
+      <p class="mt-2 mb-0 max-w-[720px] text-base">Describe the dashboard you'd like, such as "Build me an ROI dashboard for Q1 2026, focused on paid channels". Claude designs it; every figure comes from the data.</p>
+      <form id="build-form" class="mt-5 flex max-w-[820px] flex-wrap items-end gap-4">
+        <label class="eyebrow flex-[1_1_420px]">Your request
+          <input type="text" name="request" maxlength="300" required autocomplete="off" class="field w-full">
+        </label>
+        <button class="btn">Build</button>
+      </form>
+      <p id="build-status" class="mt-6 mb-0 max-w-[820px] text-lg" aria-live="polite"></p>
+      <div id="build-result"></div>
+      <p class="mt-4 mb-0 max-w-[820px] text-sm">Dashboards are designed by Claude from made-up demo data. Requests are logged to improve the demo; no personal details are collected.</p>
+    </section>
+    {% endif %}
 
     {% if view.months %}
     <section class="grid gap-x-16 px-[6%] pt-14 pb-6 lg:grid-cols-2">
@@ -216,6 +232,17 @@
       new ResizeObserver(() => chart.resize()).observe(box);
     }
 
+    // A limit was reached: say so, and offer a conversation instead
+    function showLimit(box, detail) {
+      const link = document.createElement("a");
+      link.href = "https://kansoinsights.com/contact";
+      link.target = "_blank";
+      link.rel = "noopener";
+      link.className = "font-semibold text-kanso underline";
+      link.textContent = "contact us";
+      box.replaceChildren(`${detail} Please `, link, " to book a conversation.");
+    }
+
     const definitions = JSON.parse(document.getElementById("chart-data").textContent);
     for (const [name, option] of Object.entries(definitions)) {
       const box = document.getElementById("chart-" + name);
@@ -249,7 +276,10 @@
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ question }),
           });
-          if (response.status === 429) throw new Error((await response.json()).detail);
+          if (response.status === 429) {
+            showLimit(answerBox, (await response.json()).detail);
+            return;
+          }
           if (!response.ok) {
             throw new Error(response.status === 422
               ? "Please keep questions under 300 characters."
@@ -293,7 +323,78 @@
         }
       });
     }
+
+    // The dashboard box: Claude designs it on the server, and the page draws it here
+    const buildForm = document.getElementById("build-form");
+    if (buildForm) {
+      const buildStatus = document.getElementById("build-status");
+      const buildResult = document.getElementById("build-result");
+      const el = (tag, className, text) => {
+        const node = document.createElement(tag);
+        node.className = className;
+        if (text !== undefined) node.textContent = text;
+        return node;
+      };
+
+      buildForm.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const request = buildForm.request.value.trim();
+        if (!request) return;
+        const button = buildForm.querySelector("button");
+        button.disabled = true;
+        buildStatus.textContent = "Designing your dashboard. This takes about 15 seconds…";
+        buildResult.replaceChildren();
+        try {
+          const response = await fetch("/page/dashboards", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ request }),
+          });
+          if (response.status === 429) {
+            showLimit(buildStatus, (await response.json()).detail);
+            return;
+          }
+          if (!response.ok) {
+            throw new Error(response.status === 422
+              ? "Please keep requests under 300 characters."
+              : "Sorry, something went wrong. Please try again.");
+          }
+          const data = await response.json();
+          buildStatus.textContent = data.answer;
+          const d = data.dashboard;
+          if (!d) return;
+
+          buildResult.append(el("h3", "mt-8 mb-0 font-serif text-[28px] leading-tight font-bold", d.title));
+          buildResult.append(el("p", "eyebrow mt-2 mb-6", `${d.period} · ${d.channels}`));
+
+          const cards = el("div", "grid grid-cols-1 border-t border-navy sm:grid-cols-2 lg:grid-cols-4");
+          d.headlines.forEach((h, i) => {
+            const card = el("div", i === 0 ? "bg-navy p-6 text-cream" : "border-navy p-6 max-sm:border-t sm:border-l");
+            card.append(el("p", "m-0 font-sans text-base font-semibold", h.label));
+            card.append(el("p", "mt-2 mb-0 font-serif text-[34px] leading-tight font-bold", formats[h.format](h.value)));
+            cards.append(card);
+          });
+          buildResult.append(cards);
+
+          const grid = el("div", "grid gap-x-16 pt-8 lg:grid-cols-2");
+          buildResult.append(grid);
+          for (const c of d.charts) {
+            const cell = el("div", "border-t border-navy pt-6 pb-6");
+            cell.append(el("h4", "m-0 font-serif text-xl leading-tight font-bold", c.title));
+            const box = el("div", "mt-4 h-72");
+            cell.append(box);
+            grid.append(cell);
+            drawChart(box, c.chart);
+          }
+        } catch (error) {
+          buildStatus.textContent = error.message;
+        } finally {
+          button.disabled = false;
+        }
+      });
+    }
   </script>
+
   {% if embed %}
   <script>
     // Inside the Kanso website: tell the page around us how tall we are, so it can size

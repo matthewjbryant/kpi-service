@@ -53,3 +53,10 @@ class Settings(BaseSettings):
     # Claude prices in US dollars per million tokens, for the spend cap. Haiku 5.5 by default.
     price_input_per_mtok: float = 0.10
     price_output_per_mtok: float = 0.50
+    # Dashboards that Claude designs (week 14): Sonnet, priced separately, with its own switch
+    dashboard_model: str = "claude-sonnet-5-5"
+    dashboard_price_input_per_mtok: float = 2.0
+    dashboard_price_output_per_mtok: float = 10.0
+    questions_per_visitor_per_day: int = 20  # questions each visitor may ask a day
+    dashboards_per_visitor_per_day: int = 2  # dashboards each visitor may build a day
+    dashboards_enabled: bool = False

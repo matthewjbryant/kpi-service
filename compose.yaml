@@ -35,6 +35,7 @@ services:
       KPI_API_KEY: ${KPI_API_KEY:?Set KPI_API_KEY in .env or the environment}
       KPI_ANTHROPIC_API_KEY: ${KPI_ANTHROPIC_API_KEY}
       KPI_ASK_ENABLED: ${KPI_ASK_ENABLED:-false}
+      KPI_DASHBOARDS_ENABLED: ${KPI_DASHBOARDS_ENABLED:-false}
     ports:
       - "8000:8000"
     depends_on:

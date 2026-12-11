@@ -41,6 +41,7 @@ Interactive API docs are at http://localhost:8000/docs.
 | GET | `/channels` | Yes | The marketing channels |
 | GET | `/metrics?start=&end=&channel=` | Yes | Monthly revenue, spend, ROAS, cost of sale, and change |
 | POST | `/ask` | Yes | A plain-English answer from Claude, with the figures it used and an optional chart |
+| POST | `/dashboards` | Yes | A dashboard Claude designed and Python built from the data |
 | GET | `/records/{sales or spend}` | Yes | Raw rows, a page at a time |
 | POST | `/ingest/{sales or spend}` | Yes | Validates and upserts an uploaded CSV |
 

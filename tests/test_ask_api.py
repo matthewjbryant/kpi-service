@@ -12,14 +12,14 @@ from kpi_service.api import (
     get_budget,
     get_dashboard_view,
     get_fetch,
-    get_limiter,
+    get_question_allowance,
     get_question_log,
     get_send,
     get_settings,
 )
 from kpi_service.assistant import Fetch, Send
 from kpi_service.config import Settings
-from kpi_service.limits import DailyBudget, RateLimiter
+from kpi_service.limits import DailyAllowance, DailyBudget
 from tests.claude_fakes import FakeClaude, fake_fetch, reply, tool_use
 from tests.test_embed import fake_view
 
@@ -42,11 +42,11 @@ def use_settings(ask_enabled: bool = False, claude_key: str | None = "test-claud
     app.dependency_overrides[get_settings] = lambda: settings
 
 
-def use_limits(per_hour: int = 10, budget_usd: float = 1.0) -> None:
-    """A fresh limiter and budget, so one test can't use up another's allowance."""
-    limiter = RateLimiter(per_visitor_per_hour=per_hour, per_day=100)
+def use_limits(per_day: int = 20, budget_usd: float = 1.0) -> None:
+    """A fresh question allowance and budget, so one test can't use up another's."""
+    allowance = DailyAllowance(per_visitor_per_day=per_day, noun="questions", total_per_day=200)
     budget = DailyBudget(limit_usd=budget_usd)
-    app.dependency_overrides[get_limiter] = lambda: limiter
+    app.dependency_overrides[get_question_allowance] = lambda: allowance
     app.dependency_overrides[get_budget] = lambda: budget
 
 
@@ -118,13 +118,13 @@ def test_question_box_shows_once_switched_on(client: TestClient) -> None:
     assert 'id="ask-form"' in client.get("/").text
 
 
-def test_a_visitor_over_their_hourly_limit_gets_429(client: TestClient) -> None:
+def test_a_visitor_over_their_daily_limit_gets_429(client: TestClient) -> None:
     use_settings(ask_enabled=True)
-    use_limits(per_hour=1)
+    use_limits(per_day=1)
     assert client.post("/page/ask", json=QUESTION).status_code == 200
     response = client.post("/page/ask", json=QUESTION)
     assert response.status_code == 429
-    assert "this hour" in response.json()["detail"]
+    assert "today's limit" in response.json()["detail"]
 
 
 def test_no_questions_once_the_daily_budget_is_spent(client: TestClient) -> None:

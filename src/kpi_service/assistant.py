@@ -48,6 +48,8 @@ Rules:
   (invoice margin - marketing spend) / marketing spend.
 - The tools give ROI and margin rate as ratios: 0.63 means +63%. Write them as percentages.
 - To compare channels, call get_metrics once with by_channel set to true.
+- One get_metrics call for a date range returns every month in it, so to compare months,
+  call it once for the whole range, never once per month.
 - If a question doesn't say which year, assume 2026.
 - When someone asks for a chart, or a chart would clearly help, also call make_chart. The
   chart is shown beside your answer, so don't list every value in words.
@@ -250,16 +252,23 @@ def ask(question: str, send: Send, fetch: Fetch) -> Answer:
     return answer
 
 
-def claude_sender(api_key: str, model: str) -> Send:
-    """The real Send: one call to Claude, with the rules and the two tools."""
-    client = Anthropic(api_key=api_key, max_retries=2, timeout=30.0)
+def claude_sender(
+    api_key: str,
+    model: str,
+    system: str = SYSTEM_PROMPT,
+    tools: list[ToolParam] | None = None,
+    max_tokens: int = 4096,
+) -> Send:
+    """The real Send: one call to Claude, with the rules and the tools it may use."""
+    client = Anthropic(api_key=api_key, max_retries=2, timeout=60.0)
+    offered = TOOLS if tools is None else tools
 
     def send(messages: list[MessageParam]) -> Message:
         return client.messages.create(
             model=model,
-            max_tokens=4096,  # room for Claude's own reasoning as well as the answer
-            system=SYSTEM_PROMPT,
-            tools=TOOLS,
+            max_tokens=max_tokens,
+            system=system,
+            tools=offered,
             messages=messages,
         )
 
