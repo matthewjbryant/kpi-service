@@ -30,9 +30,10 @@ from kpi_service.dashboard_data import (
     load_dashboard,
     parse_channel,
 )
+from kpi_service.dashboards import DASHBOARD_PROMPT, DASHBOARD_TOOLS, design
 from kpi_service.db import get_engine
 from kpi_service.exceptions import InvalidDataError
-from kpi_service.limits import DailyBudget, RateLimiter, question_cost, visitor_key
+from kpi_service.limits import DailyAllowance, DailyBudget, RateLimiter, question_cost, visitor_key
 from kpi_service.loader import parse_csv, remove_vat
 from kpi_service.models import Channel, MonthSummary, Record, RejectedRow
 
@@ -285,6 +286,7 @@ def dashboard(
             "view": view,
             "embed": embed,
             "ask_enabled": settings.ask_enabled,
+            "dashboards_enabled": settings.dashboards_enabled,
             "channel_names": CHANNEL_NAMES,
             "charts": {
                 "trend": charts.trend_chart(view.months),
@@ -428,22 +430,160 @@ def ask_question(
     return _answer(body, "api", send, fetch, settings, budget, log)
 
 
+@lru_cache
+def get_question_allowance() -> DailyAllowance:
+    """One question allowance for the whole app: per visitor, and for everyone, each day."""
+    settings = get_settings()
+    return DailyAllowance(
+        settings.questions_per_visitor_per_day, "questions", total_per_day=settings.ask_per_day
+    )
+
+
 @app.post("/page/ask", include_in_schema=False, dependencies=[Depends(require_ask_enabled)])
 def page_ask(
     request: Request,
     body: AskIn,
-    limiter: Annotated[RateLimiter, Depends(get_limiter)],
+    allowance: Annotated[DailyAllowance, Depends(get_question_allowance)],
     send: Annotated[Send, Depends(get_send)],
     fetch: Annotated[Fetch, Depends(get_fetch)],
     settings: Annotated[Settings, Depends(get_settings)],
     budget: Annotated[DailyBudget, Depends(get_budget)],
     log: Annotated[QuestionLog, Depends(get_question_log)],
 ) -> AskOut:
-    """The dashboard's question box: no API key, so limited per visitor and per day."""
+    """The dashboard's question box: no API key, so each visitor gets 20 a day."""
     visitor = visitor_key(
         request.headers.get("x-forwarded-for"), request.client.host if request.client else None
     )
-    reason = limiter.check(visitor)
+    reason = allowance.check(visitor)
     if reason:
         raise HTTPException(429, reason)
     return _answer(body, "page", send, fetch, settings, budget, log)
+
+
+# ---------- Dashboards, designed by Claude (week 14) ----------
+
+
+class BuildIn(BaseModel):
+    request: str = Field(
+        min_length=1, max_length=300, description="The dashboard you'd like, in plain English."
+    )
+
+
+class BuildOut(BaseModel):
+    answer: str
+    dashboard: dict[str, Any] | None
+
+
+def get_dashboard_send(settings: Annotated[Settings, Depends(get_settings)]) -> Send:
+    """Sends one request to Claude with the dashboard rules and tool. Tests swap in a fake."""
+    if settings.anthropic_api_key is None:
+        raise HTTPException(503, "KPI_ANTHROPIC_API_KEY is not set")
+    return claude_sender(
+        settings.anthropic_api_key.get_secret_value(),
+        settings.dashboard_model,
+        system=DASHBOARD_PROMPT,
+        tools=DASHBOARD_TOOLS,
+        max_tokens=2048,
+    )
+
+
+def require_dashboards_enabled(settings: Annotated[Settings, Depends(get_settings)]) -> None:
+    """The page's dashboard box answers only when KPI_DASHBOARDS_ENABLED is true."""
+    if not settings.dashboards_enabled:
+        raise HTTPException(404, "Not Found")
+
+
+@lru_cache
+def get_dashboard_allowance() -> DailyAllowance:
+    """One allowance for the whole app, so every request counts against the same totals."""
+    return DailyAllowance(get_settings().dashboards_per_visitor_per_day, "dashboards")
+
+
+def _build(
+    body: BuildIn,
+    source: str,
+    send: Send,
+    fetch: Fetch,
+    settings: Settings,
+    budget: DailyBudget,
+    log: QuestionLog,
+) -> BuildOut:
+    if not budget.allows():
+        raise HTTPException(
+            429, "The demo has reached today's question budget. Please try tomorrow."
+        )
+    request_text = body.request.strip()
+    started = time.perf_counter()
+    try:
+        result = design(request_text, send, fetch)
+    except APIError as exc:
+        logger.error("Claude request failed: %s", exc)
+        raise HTTPException(502, "Claude is unavailable right now. Please try again.") from exc
+    cost = question_cost(
+        result.input_tokens,
+        result.output_tokens,
+        settings.dashboard_price_input_per_mtok,
+        settings.dashboard_price_output_per_mtok,
+    )
+    budget.add(cost)
+    duration_ms = round((time.perf_counter() - started) * 1000)
+    try:
+        log(
+            source=source,
+            model=settings.dashboard_model,
+            question=request_text,
+            answer=result.text,
+            tool_calls=result.tool_calls,
+            input_tokens=result.input_tokens,
+            output_tokens=result.output_tokens,
+            cost_usd=cost,
+            duration_ms=duration_ms,
+        )
+    except Exception:  # a logging problem must never cost the visitor their dashboard
+        logger.exception("Couldn't save the dashboard request to the log")
+    logger.info(
+        "Dashboard built in %d ms: %d attempts, $%.5f, $%.4f spent today",
+        duration_ms,
+        len(result.tool_calls),
+        cost,
+        budget.spent_today(),
+    )
+    return BuildOut(answer=result.text, dashboard=result.dashboard)
+
+
+@app.post("/dashboards", tags=["questions"], dependencies=[Depends(require_api_key)])
+def build_dashboard_api(
+    body: BuildIn,
+    send: Annotated[Send, Depends(get_dashboard_send)],
+    fetch: Annotated[Fetch, Depends(get_fetch)],
+    settings: Annotated[Settings, Depends(get_settings)],
+    budget: Annotated[DailyBudget, Depends(get_budget)],
+    log: Annotated[QuestionLog, Depends(get_question_log)],
+) -> BuildOut:
+    """Describe a dashboard in plain English. Claude designs it; Python builds it."""
+    return _build(body, "api-dashboard", send, fetch, settings, budget, log)
+
+
+@app.post(
+    "/page/dashboards",
+    include_in_schema=False,
+    dependencies=[Depends(require_dashboards_enabled)],
+)
+def page_dashboards(
+    request: Request,
+    body: BuildIn,
+    allowance: Annotated[DailyAllowance, Depends(get_dashboard_allowance)],
+    send: Annotated[Send, Depends(get_dashboard_send)],
+    fetch: Annotated[Fetch, Depends(get_fetch)],
+    settings: Annotated[Settings, Depends(get_settings)],
+    budget: Annotated[DailyBudget, Depends(get_budget)],
+    log: Annotated[QuestionLog, Depends(get_question_log)],
+) -> BuildOut:
+    """The dashboard box on the page: no API key, so each visitor gets two a day."""
+    visitor = visitor_key(
+        request.headers.get("x-forwarded-for"), request.client.host if request.client else None
+    )
+    reason = allowance.check(visitor)
+    if reason:
+        raise HTTPException(429, reason)
+    return _build(body, "page-dashboard", send, fetch, settings, budget, log)

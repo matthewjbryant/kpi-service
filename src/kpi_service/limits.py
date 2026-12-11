@@ -96,3 +96,39 @@ class DailyBudget:
         with self._lock:
             self._roll()
             return self._spent
+
+
+class DailyAllowance:
+    """At most per_visitor_per_day uses from one visitor in a calendar day (UTC), and,
+    if total_per_day is set, at most that many from everyone together."""
+
+    def __init__(
+        self,
+        per_visitor_per_day: int,
+        noun: str,
+        total_per_day: int | None = None,
+        clock: Clock = time.time,
+    ) -> None:
+        self.per_visitor_per_day = per_visitor_per_day
+        self.noun = noun  # "questions" or "dashboards", for the messages
+        self.total_per_day = total_per_day
+        self.clock = clock
+        self._day = _day(clock())
+        self._counts: defaultdict[str, int] = defaultdict(int)
+        self._total = 0
+        self._lock = threading.Lock()
+
+    def check(self, visitor: str) -> str | None:
+        """Count this use if it's allowed. Returns why not, or None if it's fine."""
+        with self._lock:
+            today = _day(self.clock())
+            if today != self._day:
+                self._day, self._total = today, 0
+                self._counts.clear()
+            if self.total_per_day is not None and self._total >= self.total_per_day:
+                return f"The demo has answered all the {self.noun} it can today."
+            if self._counts[visitor] >= self.per_visitor_per_day:
+                return f"You've reached today's limit of {self.per_visitor_per_day} {self.noun}."
+            self._counts[visitor] += 1
+            self._total += 1
+            return None
